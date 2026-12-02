@@ -47,6 +47,12 @@ PAGE = r"""<!doctype html>
                        border-radius:5px; padding:5px 8px; width:90px; font-size:13px; }
   .warn { color:#ffb454; }
   .del:hover { color:var(--red); }
+  /* Red tick boxes everywhere: browsers otherwise pick their own colour
+     (white on Firefox for Mac, red on Firefox for Ubuntu). */
+  input[type=checkbox] { accent-color:var(--red); width:16px; height:16px; cursor:pointer; }
+  .dogprev { display:block; width:100%; max-width:480px; aspect-ratio:16/9; margin-top:10px;
+             border:1px solid var(--line); border-radius:6px;
+             background:#000 url() center/contain no-repeat; }
 </style>
 </head>
 <body>
@@ -101,7 +107,8 @@ PAGE = r"""<!doctype html>
       or <label class="link">choose a file
       <input type="file" id="dogfile" hidden accept=".png,image/png"></label>
     </div>
-    <div class="muted" id="dogstatus" style="margin-top:8px"></div>
+    <div id="dogstatus" style="margin-top:8px"></div>
+    <div id="dogprev" class="dogprev" style="display:none"></div>
     <div class="muted">It goes over every clip ticked in the DOG column. Untick clips that
       carry their own ident, such as test cards. No DOG uploaded means no DOG on air.</div>
   </div>
@@ -230,15 +237,21 @@ async function setDog(name, on) {
 async function loadDog() {
   const d = await api('/dog');
   const el = document.getElementById('dogstatus');
+  const prev = document.getElementById('dogprev');
   if (!d.present) {
-    el.innerHTML = 'None uploaded: no DOG goes on air.';
+    el.innerHTML = '<span class="pill bad">No DOG</span> <span class="muted">None uploaded: no DOG goes on air.</span>';
+    prev.style.display = 'none';
     return;
   }
-  const size = d.width ? `${d.width}&times;${d.height}` : '';
+  const size = d.width ? ` ${d.width}&times;${d.height}` : '';
   const odd = d.width && (d.width !== 1920 || d.height !== 1080)
     ? ' <span class="warn">(not 1920&times;1080: it is scaled to fit the screen)</span>' : '';
-  el.innerHTML = `In use: ${size} PNG${odd}. On air over every ticked clip. ` +
+  el.innerHTML = `<span class="pill ok">DOG loaded</span> <strong>${d.name}</strong>` +
+    `<span class="muted">${size}${odd} &middot; on air over every ticked clip &middot; </span>` +
     `<a class="link" onclick="delDog()">remove</a>`;
+  // Shown on black, as it will be on air. The time defeats any cache.
+  prev.style.backgroundImage = `url(/dog/image?t=${Date.now()})`;
+  prev.style.display = 'block';
 }
 async function delDog() {
   if (!confirm('Remove the DOG? Nothing will carry one until another is uploaded.')) return;
@@ -250,7 +263,7 @@ function uploadDog(file) {
   const el = document.getElementById('dogstatus');
   el.textContent = 'Uploading ' + file.name + '...';
   const xhr = new XMLHttpRequest();
-  xhr.open('PUT', '/dog');
+  xhr.open('PUT', '/dog?name=' + encodeURIComponent(file.name));
   xhr.onload = () => {
     if (xhr.status >= 300) {
       let why = xhr.responseText;

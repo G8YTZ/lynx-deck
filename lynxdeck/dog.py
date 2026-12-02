@@ -28,6 +28,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 SOURCE = "dog.png"
+NAME = "name.txt"      # the file name it was uploaded as, for the web page
 
 
 class DogError(Exception):
@@ -58,7 +59,11 @@ def status(cfg) -> dict:
             w, h = im.size
     except Exception:
         w = h = None
-    return {"present": True, "width": w, "height": h,
+    try:
+        name = (dog_dir(cfg) / NAME).read_text().strip()
+    except OSError:
+        name = ""
+    return {"present": True, "name": name or SOURCE, "width": w, "height": h,
             "bytes": p.stat().st_size}
 
 
@@ -86,12 +91,13 @@ def _check(path: Path):
     return rgba.size
 
 
-async def save(cfg, tmp: Path) -> dict:
+async def save(cfg, tmp: Path, name: str = "") -> dict:
     """Check an upload and put it in place, replacing any DOG before it."""
     size = await asyncio.to_thread(_check, tmp)
     d = dog_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     tmp.replace(source(cfg))
+    (d / NAME).write_text((name or SOURCE)[:120])
     for old in d.glob("dog-*.bgra"):
         old.unlink(missing_ok=True)   # a new picture: every old raw is stale
     log.info("DOG uploaded (%dx%d)", *size)
@@ -102,6 +108,7 @@ def delete(cfg) -> bool:
     d = dog_dir(cfg)
     had = source(cfg).is_file()
     source(cfg).unlink(missing_ok=True)
+    (d / NAME).unlink(missing_ok=True)
     for old in d.glob("dog-*.bgra"):
         old.unlink(missing_ok=True)
     return had

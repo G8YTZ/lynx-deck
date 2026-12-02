@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import __version__
 from .engine import ClipNotFound, PlayerUnavailable
@@ -465,7 +465,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
         return dog.status(cfg)
 
     @app.put("/dog")
-    async def dog_upload(request: Request, x_lynx_token: str = Header(default=None)):
+    async def dog_upload(request: Request, name: str = "",
+                         x_lynx_token: str = Header(default=None)):
         """The DOG: a transparent PNG, the same artwork the ATEM keys."""
         check(x_lynx_token)
         d = dog.dog_dir(cfg)
@@ -481,7 +482,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
                     f.write(chunk)
             if written == 0:
                 raise HTTPException(400, "empty upload")
-            st = await dog.save(cfg, tmp)
+            st = await dog.save(cfg, tmp, Path(name).name)
         except dog.DogError as exc:
             raise HTTPException(415, str(exc))
         except OSError as exc:
@@ -490,6 +491,14 @@ def build_app(cfg, engine, deck_server=None, state=None):
             tmp.unlink(missing_ok=True)
         await _refresh_dog()
         return st
+
+    @app.get("/dog/image")
+    async def dog_image():
+        """The DOG itself, for the preview on the web page."""
+        if not dog.present(cfg):
+            raise HTTPException(404, "no DOG uploaded")
+        return FileResponse(dog.source(cfg), media_type="image/png",
+                            headers={"Cache-Control": "no-store"})
 
     @app.delete("/dog")
     async def dog_delete(x_lynx_token: str = Header(default=None)):
