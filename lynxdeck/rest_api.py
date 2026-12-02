@@ -17,7 +17,7 @@ from . import __version__
 from .engine import ClipNotFound, PlayerUnavailable
 from .library import STILL_EXT, VIDEO_EXT, _probe
 from .player import PlayerError
-from . import health, station_clock, sysinfo
+from . import dog, health, station_clock, sysinfo
 from .web_ui import PAGE
 from .schedule_ui import PAGE as SCHEDULE_PAGE
 from . import scheduler as sched
@@ -48,7 +48,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
     def clip_json(c):
         return {"clipIndex": c.id, "name": c.name, "kind": c.kind,
                 "codec": c.codec, "durationSeconds": round(c.duration, 3),
-                "duration": engine.timecode(c.duration), "behaviour": c.behaviour}
+                "duration": engine.timecode(c.duration), "behaviour": c.behaviour,
+                "dog": c.dog}
 
     # ----- pages -----
     @app.get("/", response_class=HTMLResponse)
@@ -434,19 +435,69 @@ def build_app(cfg, engine, deck_server=None, state=None):
     @app.put("/media/{filename}/behaviour")
     async def set_behaviour(filename: str, body: dict,
                             x_lynx_token: str = Header(default=None)):
-        """Per-clip behaviour: auto | once | loop | hold, and still duration."""
+        """Per-clip behaviour: auto | once | loop | hold, still duration, and
+        whether the DOG goes over it (dog: true/false)."""
         check(x_lynx_token)
         path = resolve(filename)
         if path is None:
             raise HTTPException(404, "no such file")
         try:
             engine.library.set_behaviour(path.name, body.get("behaviour"),
-                                         body.get("duration"))
+                                         body.get("duration"), body.get("dog"))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         await engine.library.scan()
         engine.notify_library_changed()
-        return {"name": path.name, "behaviour": body.get("behaviour")}
+        if body.get("dog") is not None:
+            await _refresh_dog()
+        return {"name": path.name, "behaviour": body.get("behaviour"),
+                "dog": body.get("dog")}
+
+    # --- the DOG (dog.py) ------------------------------------------------------
+    async def _refresh_dog():
+        try:
+            await engine.refresh_dog()
+        except PlayerUnavailable:
+            log.warning("Player busy: the DOG follows at the next clip")
+
+    @app.get("/dog")
+    async def dog_status():
+        return dog.status(cfg)
+
+    @app.put("/dog")
+    async def dog_upload(request: Request, x_lynx_token: str = Header(default=None)):
+        """The DOG: a transparent PNG, the same artwork the ATEM keys."""
+        check(x_lynx_token)
+        d = dog.dog_dir(cfg)
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / ".upload.png"
+        written = 0
+        try:
+            with open(tmp, "wb") as f:
+                async for chunk in request.stream():
+                    written += len(chunk)
+                    if written > 20 * 1024 * 1024:
+                        raise HTTPException(413, "larger than 20 MB")
+                    f.write(chunk)
+            if written == 0:
+                raise HTTPException(400, "empty upload")
+            st = await dog.save(cfg, tmp)
+        except dog.DogError as exc:
+            raise HTTPException(415, str(exc))
+        except OSError as exc:
+            raise HTTPException(500, f"write failed: {exc}")
+        finally:
+            tmp.unlink(missing_ok=True)
+        await _refresh_dog()
+        return st
+
+    @app.delete("/dog")
+    async def dog_delete(x_lynx_token: str = Header(default=None)):
+        check(x_lynx_token)
+        if not dog.delete(cfg):
+            raise HTTPException(404, "no DOG uploaded")
+        await _refresh_dog()
+        return dog.status(cfg)
 
     @app.put("/transports/0/settings")
     async def settings(body: dict):

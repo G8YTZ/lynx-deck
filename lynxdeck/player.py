@@ -52,6 +52,7 @@ class Mpv:
         self._rid = 0
         self.file_loaded = asyncio.Event()
         self.eof = False
+        self.dog_file = None        # the raw DOG on screen now, or None
 
     # ----- process lifecycle ----------------------------------------------
 
@@ -105,6 +106,7 @@ class Mpv:
         await self._wait_for_clock_script()
         await self.clock_settings()
         self.paused, self.current, self.is_still, self.eof = True, None, False, False
+        self.dog_file = None         # a new mpv starts with no overlays
         log.info("Player ready (mpv -> %s)", self.cfg.audio_device)
 
     async def _sweep_strays(self):
@@ -247,6 +249,32 @@ class Mpv:
         self.paused = True
         if play:
             await self.play()
+
+    # ----- the DOG (see dog.py) -------------------------------------------
+
+    DOG_OVERLAY_ID = 0
+
+    async def screen_size(self):
+        """The OSD's size in pixels: the output, on this DRM path."""
+        try:
+            w = int(await self.get("osd-width", 0) or 0)
+            h = int(await self.get("osd-height", 0) or 0)
+        except (PlayerError, TypeError, ValueError):
+            w = h = 0
+        return (w, h) if w > 0 and h > 0 else (1920, 1080)
+
+    async def show_dog(self, raw, w, h):
+        if self.dog_file == raw:
+            return
+        await self.command("overlay-add", self.DOG_OVERLAY_ID, 0, 0, str(raw), 0,
+                           "bgra", w, h, w * 4)
+        self.dog_file = raw
+
+    async def hide_dog(self):
+        if self.dog_file is None:
+            return
+        await self.command("overlay-remove", self.DOG_OVERLAY_ID)
+        self.dog_file = None
 
     async def play(self):
         await self.set("pause", False)

@@ -78,7 +78,7 @@ PAGE = r"""<!doctype html>
       <button class="ghost" onclick="rescan()">Rescan</button>
     </div>
     <table><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Duration</th>
-      <th>At end</th><th></th></tr></thead>
+      <th>At end</th><th title="Draw the DOG over this clip">DOG</th><th></th></tr></thead>
     <tbody id="clips"></tbody></table>
   </div>
 
@@ -92,6 +92,18 @@ PAGE = r"""<!doctype html>
     <div id="progress" class="muted" style="margin-top:10px"></div>
     <div class="muted">H.264 or H.265 video, PNG or JPG stills. Number the
       filenames (01_, 02_ ...) to set the running order.</div>
+  </div>
+
+  <div class="panel">
+    <strong>DOG</strong>
+    <div id="dogdrop" class="drop">
+      Drop the DOG here (a transparent PNG, the same 1920&times;1080 artwork the ATEM keys),
+      or <label class="link">choose a file
+      <input type="file" id="dogfile" hidden accept=".png,image/png"></label>
+    </div>
+    <div class="muted" id="dogstatus" style="margin-top:8px"></div>
+    <div class="muted">It goes over every clip ticked in the DOG column. Untick clips that
+      carry their own ident, such as test cards. No DOG uploaded means no DOG on air.</div>
   </div>
 
   <div class="panel">
@@ -211,6 +223,44 @@ async function toggle(key) {
 async function setBehaviour(name, behaviour) {
   await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', {behaviour});
   loadClips();
+}
+async function setDog(name, on) {
+  await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', {dog: on});
+}
+async function loadDog() {
+  const d = await api('/dog');
+  const el = document.getElementById('dogstatus');
+  if (!d.present) {
+    el.innerHTML = 'None uploaded: no DOG goes on air.';
+    return;
+  }
+  const size = d.width ? `${d.width}&times;${d.height}` : '';
+  const odd = d.width && (d.width !== 1920 || d.height !== 1080)
+    ? ' <span class="warn">(not 1920&times;1080: it is scaled to fit the screen)</span>' : '';
+  el.innerHTML = `In use: ${size} PNG${odd}. On air over every ticked clip. ` +
+    `<a class="link" onclick="delDog()">remove</a>`;
+}
+async function delDog() {
+  if (!confirm('Remove the DOG? Nothing will carry one until another is uploaded.')) return;
+  await api('/dog', 'DELETE');
+  loadDog();
+}
+function uploadDog(file) {
+  if (!file) return;
+  const el = document.getElementById('dogstatus');
+  el.textContent = 'Uploading ' + file.name + '...';
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', '/dog');
+  xhr.onload = () => {
+    if (xhr.status >= 300) {
+      let why = xhr.responseText;
+      try { why = JSON.parse(why).detail; } catch (e) {}
+      alert(file.name + ' rejected: ' + why);
+    }
+    loadDog();
+  };
+  xhr.onerror = () => { alert(file.name + ': upload failed'); loadDog(); };
+  xhr.send(file);
 }
 async function goto(i) { await api('/transports/0/clipIndex', 'PUT', {clipIndex:i}); refresh(); }
 async function rescan() { await api('/media/rescan', 'POST'); loadClips(); }
@@ -439,6 +489,11 @@ async function loadClips() {
              `<option value="${b}" ${b === c.behaviour ? 'selected' : ''}>${b}</option>`).join('')}
          </select>
        </td>
+       <td onclick="event.stopPropagation()">
+         <input type="checkbox" ${c.dog ? 'checked' : ''}
+                title="Untick for clips that carry their own ident, such as test cards"
+                onchange="setDog('${c.name}', this.checked)">
+       </td>
        <td class="del" onclick="event.stopPropagation(); del('${c.name}')">&times;</td>
      </tr>`).join('');
 }
@@ -491,6 +546,13 @@ document.addEventListener('DOMContentLoaded', () => {
   cd.addEventListener('drop', e => uploadClockSounds(e.dataTransfer.files));
   document.getElementById('ckfile').addEventListener('change', e => uploadClockSounds(e.target.files));
   document.getElementById('file').addEventListener('change', e => uploadAll(e.target.files));
+  const dd = document.getElementById('dogdrop');
+  ['dragenter','dragover'].forEach(ev => dd.addEventListener(ev, e => {
+    e.preventDefault(); dd.classList.add('over'); }));
+  ['dragleave','drop'].forEach(ev => dd.addEventListener(ev, e => {
+    e.preventDefault(); dd.classList.remove('over'); }));
+  dd.addEventListener('drop', e => uploadDog(e.dataTransfer.files[0]));
+  document.getElementById('dogfile').addEventListener('change', e => uploadDog(e.target.files[0]));
 });
 
 (async () => {
@@ -503,6 +565,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadStatus();
   loadSettings();
   loadClock();
+  loadDog();
   setInterval(refresh, 1000);
   setInterval(loadStatus, 5000);
 })();

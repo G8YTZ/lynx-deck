@@ -34,6 +34,7 @@ class Clip:
     duration: float    # seconds
     codec: str
     behaviour: str = "auto"
+    dog: bool = True   # draw the DOG over this clip (when one is uploaded)
 
 
 class Library:
@@ -63,8 +64,8 @@ class Library:
             yaml.safe_dump(attrs, f, sort_keys=True)
         tmp.replace(self._attr_path())
 
-    def set_behaviour(self, name, behaviour=None, duration=None):
-        """Update one clip's behaviour and/or still duration."""
+    def set_behaviour(self, name, behaviour=None, duration=None, dog=None):
+        """Update one clip's behaviour, still duration and/or DOG tick."""
         attrs = self.load_attrs()
         entry = dict(attrs.get(name) or {})
         if behaviour is not None:
@@ -73,6 +74,8 @@ class Library:
             entry["play"] = behaviour
         if duration is not None:
             entry["duration"] = float(duration)
+        if dog is not None:
+            entry["dog"] = bool(dog)
         attrs[name] = entry
         self.save_attrs(attrs)
 
@@ -112,8 +115,12 @@ class Library:
             if behaviour not in BEHAVIOURS:
                 log.warning("%s: unknown behaviour %r, using auto", p.name, behaviour)
                 behaviour = "auto"
+            # Ticked unless set otherwise, so a new clip is never sent out
+            # unidentified - except the station clock, whose face carries
+            # the call sign itself.
+            dog = bool(entry.get("dog", not p.stem.lower().endswith("clock")))
             clips.append(Clip(len(clips) + 1, p.name.replace(" ", "_"), p, kind,
-                              duration, probe["codec"], behaviour))
+                              duration, probe["codec"], behaviour, dog))
         self.clips = clips
         log.info("Library: %d clips", len(clips))
         for c in clips:

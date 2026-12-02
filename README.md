@@ -117,6 +117,8 @@ Browse to `http://<deck>:8080`. Endpoints:
 | PUT | `/media/upload/<name>` | raw file as the request body |
 | DELETE | `/media/<name>` | remove a file |
 | PUT | `/media/<name>/behaviour` | body: `{"behaviour":"loop","duration":15}` |
+| PUT | `/media/<name>/behaviour` | body: `{"dog": false}` to take the DOG off a clip |
+| GET/PUT/DELETE | `/dog` | the DOG: status, upload (raw PNG body), remove |
 | PUT | `/transports/0/settings` | body: `{"loop":true,"singleClip":false}` (does not start playback) |
 
 Uploads are streamed to a temporary name and only moved into place once
@@ -144,6 +146,19 @@ Each clip decides what happens when it ends, set from the web UI or stored in
 `default_behaviour` in the config sets what an unmarked clip does. With
 Companion triggers driving the running order, set it to `hold` so nothing
 advances on its own.
+
+## The DOG
+Upload the station's DOG on the web page: a transparent PNG, the same
+1920×1080 artwork the ATEM keys. It goes on air over every clip ticked in the
+DOG column. Untick clips that carry their own ident, such as test cards; the
+station clock (a still named `...clock`) starts unticked, as its face carries
+the call sign. With no DOG uploaded, nothing is drawn.
+
+Stored in `clips.yaml` as `dog: false` on a clip, and the artwork in `.dog/`
+in the media folder. Drawn by mpv over the picture, video and stills alike,
+by the display hardware, so playback costs no more CPU. A stop-gap while
+the ATEM and Companion run the repeater: once the Deck feeds Lynx-Tx over
+SRT, the Tx keys the DOG and the tick box tells it which clips want one.
 
 ## One long-lived player
 mpv starts with the service and keeps running; clips are swapped with
