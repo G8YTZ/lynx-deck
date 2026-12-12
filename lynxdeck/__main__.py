@@ -21,7 +21,11 @@ async def run(cfg):
     state.load_into_config()
     library = Library(cfg)
     await library.scan()
-    engine = Engine(cfg, library)
+    player = None
+    if cfg.output == "srt":
+        from .srt_player import SrtPlayer
+        player = SrtPlayer(cfg)
+    engine = Engine(cfg, library, player)
     await engine.start()
     engine.scheduler = Scheduler(cfg, engine)
     engine.scheduler.start()

@@ -51,6 +51,17 @@ class Config:
     max_restarts: int = 3           # then fall back to the default slide
     report_health: bool = True      # add a "player" field to transport info
 
+    # output: hdmi (mpv on the Pi's HDMI, the DOG and clock drawn here) or
+    # srt (srt_player.py: a clean picture to a Lynx-Tx SRT input, with the
+    # DOG and clock sent as cues for the Tx to draw)
+    output: str = "hdmi"
+    srt_uri: str = ""                    # the Tx's input, such as srt://192.168.40.100:9103
+    srt_latency: int = 500               # ms
+    srt_passphrase: str = ""
+    srt_bitrate_k: int = 6000            # H.264, kb/s
+    srt_size: str = "1920x1080"          # the Pi 4's encoder stops at 1080p
+    srt_fps: int = 25
+
     hyperdeck_port: int = 9993
     http_port: int = 8080
     max_upload_mb: int = 8192      # refuse anything larger
