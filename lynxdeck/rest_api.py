@@ -3,6 +3,7 @@
 Every endpoint is a client of the same engine the deck protocol uses, so the
 web UI, Companion and the TCP protocol can never disagree about state.
 """
+import time
 import asyncio
 import logging
 import os
@@ -253,14 +254,28 @@ def build_app(cfg, engine, deck_server=None, state=None):
         media = Path(cfg.media_dir)
         tmp = media / f".upload-{name}.part"
         limit = cfg.max_upload_mb * 1024 * 1024
-        written = 0
+        # Gently, so the clip on air keeps the card: an upload at full speed
+        # glitched GB3JT on RF (13 Dec 2026), the SD card busy writing while
+        # the playout waited to read. A ceiling of upload_rate_mb MB/s, and
+        # the written part flushed every 4 MB, so the card is never handed a
+        # flood of cached writes all at once.
+        rate = max(0.0, float(getattr(cfg, "upload_rate_mb", 3) or 0)) * 1e6
+        written, since_sync, t0 = 0, 0, time.monotonic()
         try:
             with open(tmp, "wb") as f:
                 async for chunk in request.stream():
                     written += len(chunk)
                     if written > limit:
                         raise HTTPException(413, f"larger than {cfg.max_upload_mb} MB")
-                    f.write(chunk)
+                    await asyncio.to_thread(f.write, chunk)
+                    since_sync += len(chunk)
+                    if since_sync >= 4_000_000:
+                        since_sync = 0
+                        await asyncio.to_thread(lambda: (f.flush(), os.fdatasync(f.fileno())))
+                    if rate:
+                        ahead = written / rate - (time.monotonic() - t0)
+                        if ahead > 0:
+                            await asyncio.sleep(ahead)
             if written == 0:
                 raise HTTPException(400, "empty upload")
             probe = await _probe(tmp)
