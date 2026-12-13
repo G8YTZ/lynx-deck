@@ -188,6 +188,7 @@ class SrtPlayer:
         self._t_paused = None
         self._still_encoder = None
         self._no_burst = []            # see start()
+        self._stills_lock = threading.Lock()
         self.connected = False
 
     # ----- the connection, for good -------------------------------------------
@@ -285,6 +286,7 @@ class SrtPlayer:
             self._no_burst = (["-readrate_initial_burst", "0"]
                               if "readrate_initial_burst" in h else [])
         log.info("SRT output to %s (pass-through; stills %s)", self.cfg.srt_uri, self._still_encoder)
+        threading.Thread(target=self._encode_stills, daemon=True).start()
 
     def _send_cue(self):
         self._tell(op="cue", cue=dict(self.cue))
@@ -297,20 +299,84 @@ class SrtPlayer:
         common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7",
                   "-pat_period", "0.2", "pipe:1"]
         if still:
-            enc = (["-c:v", "h264_v4l2m2m", "-b:v", "4M"] if self._still_encoder == "h264_v4l2m2m"
-                   else ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-b:v", "4M"])
-            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst + [
-                     "-loop", "1", "-framerate", str(fps), "-i", str(path),
-                     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                     "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-                     "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
-                    + ["-c:a", "aac", "-b:a", "96k"] + common)
+            cached = self._still_cache(path)
+            if cached.is_file():
+                # Encoded once, ahead: copied on cue like any clip, looped.
+                return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                        + ["-stream_loop", "-1", "-i", str(cached), "-map", "0:v:0", "-map", "0:a:0",
+                           "-c", "copy"] + common)
+            threading.Thread(target=self._encode_still, args=(Path(path),), daemon=True).start()
+            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                    + self._still_encode_args(path, None) + common)
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
         if start > 0.5:
             args += ["-ss", f"{start:.2f}"]
         return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                        "-dn", "-sn"] + common
+
+    # ----- stills, encoded ahead ------------------------------------------------
+    # A still has no stream to copy, so it was encoded at the cut: most of a
+    # second before its first picture, and a messy cut to every still on
+    # GB3JT (13 Dec 2026: 4 frames in the first second). Each still is now
+    # encoded once into two seconds of video with silence, kept beside the
+    # media (.stills/, which the library ignores), and looped by copy on
+    # cue. Encoded when the Deck starts and on first use; the name carries
+    # the size, rate and the picture's own time, so a changed one is redone.
+
+    def _still_cache(self, path):
+        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
+        p = Path(path)
+        try:
+            stamp = p.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        return (Path(self.cfg.media_dir) / ".stills"
+                / f"{p.stem}.{w}x{h}.{int(self.cfg.srt_fps)}.{stamp}.ts")
+
+    def _still_encode_args(self, path, seconds):
+        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
+        fps = int(self.cfg.srt_fps)
+        enc = (["-c:v", "h264_v4l2m2m", "-b:v", "4M"] if self._still_encoder == "h264_v4l2m2m"
+               else ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-b:v", "4M"])
+        dur = ["-t", str(seconds)] if seconds else []
+        return (["-loop", "1", "-framerate", str(fps)] + dur + ["-i", str(path),
+                 "-f", "lavfi"] + dur + ["-i", "anullsrc=r=48000:cl=stereo",
+                 "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                 "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
+                + ["-c:a", "aac", "-b:a", "96k"])
+
+    def _encode_still(self, path):
+        out = self._still_cache(path)
+        with self._stills_lock:
+            if out.is_file():
+                return
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_suffix(".part")
+            gentle = (["nice", "-n", "19"] if shutil.which("nice") else [])
+            r = subprocess.run(gentle + ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+                               + self._still_encode_args(path, 2) + ["-f", "mpegts", str(tmp)],
+                               capture_output=True)
+            if r.returncode == 0 and tmp.is_file():
+                for old in out.parent.glob(f"{Path(path).stem}.*.ts"):
+                    if old != out:
+                        old.unlink(missing_ok=True)
+                tmp.rename(out)
+                log.info("Still ready for SRT: %s", Path(path).name)
+            else:
+                tmp.unlink(missing_ok=True)
+                log.warning("Still %s: %s", Path(path).name,
+                            r.stderr.decode(errors="replace").strip().splitlines()[-1:] or "failed")
+
+    def _encode_stills(self):
+        try:
+            pics = [p for p in Path(self.cfg.media_dir).iterdir()
+                    if p.is_file() and not p.name.startswith(".")
+                    and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")]
+        except OSError:
+            return
+        for p in sorted(pics):
+            self._encode_still(p)
 
     def _run(self, path, still, start):
         """This clip, from start, through the relay."""
