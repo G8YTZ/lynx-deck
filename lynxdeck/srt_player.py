@@ -275,10 +275,7 @@ class SrtPlayer:
                             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                      "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
                     + ["-c:a", "aac", "-b:a", "96k"] + common)
-        # The clip on air first for the card (best-effort, top level: no
-        # root needed), ahead of an upload or a scan.
-        args = (["ionice", "-c", "2", "-n", "0"] if shutil.which("ionice") else []) + [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
         if start > 0.5:
             args += ["-ss", f"{start:.2f}"]
         return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
