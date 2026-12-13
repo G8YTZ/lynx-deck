@@ -43,6 +43,7 @@ report_health: true       # add "player: ok|stalled|restarting" to transport inf
 http_port: 8080
 api_token: ""             # set a token to require X-Lynx-Token on reboot/rescan
 max_upload_mb: 8192       # largest file the upload endpoint will accept
+upload_rate_mb: 3         # MB/s ceiling on uploads while a video is on air; none for a still or stopped; 0: never
 
 # The deck's default slide (name or number). It is played at boot, returned to
 # when the running order finishes, and fallen back to if a clip goes missing.
