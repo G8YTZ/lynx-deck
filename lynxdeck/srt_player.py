@@ -1,31 +1,32 @@
 """SRT output: the Deck as a source for Lynx-Tx, over the network.
 
 Chosen with output: srt in the config. Instead of mpv drawing on HDMI, the
-Deck plays each clip through GStreamer and sends one continuous transport
-stream over SRT to a Lynx-Tx SRT input (switcher.py, s1 to s4):
+Deck sends one continuous transport stream over SRT to a Lynx-Tx SRT input
+(switcher.py, s1 to s4), clip after clip, on one connection:
 
-  per clip:   uridecodebin ! scale and rate to the output size
-              ! intervideosink / interaudiosink
-  for good:   intervideosrc ! H.264 encoder ! mpegtsmux ! srtsink
-              interaudiosrc ! AAC ! mpegtsmux
-              appsrc (KLV)  ! mpegtsmux
+  ffmpeg -re (each clip, copied as it is)  ->  relay (this file)
+      ->  srt-live-transmit  ->  the Tx
 
-The encoder and the SRT connection stay up from clip to clip, so the Tx
-sees one caller that never hangs up; between clips the frame store holds
-the last picture. Pictures are clean: no DOG and no station clock.
-(G8YTZ, 12 Dec 2026: both move to the Tx, which keys them over every
-source at the programme's own size, 4K included.) Instead the stream
-carries, in timed KLV metadata on its own PID, what the Tx needs to do
-that on the right frame:
+PASS-THROUGH (G8YTZ, 12 Dec 2026): a video clip is not decoded or encoded
+here. ffmpeg copies its streams into a transport stream at real-time pace,
+so 4K HEVC with AC-3 5.1 reaches the Tx exactly as stored, with no loss and
+next to no work for a Pi 4. Stills (and the default slide) have no stream
+to copy: they are encoded once here, 1080p H.264 with silence, and the Tx
+scales them to the programme.
 
-  {"clip": "<name>", "dog": true|false, "clock": true|false}
+THE RELAY keeps the SRT connection up from clip to clip and does two jobs
+on the way through:
+  - each clip's PAT and PMT get a new version number, so the Tx's demuxer
+    sees the new programme (another codec, size or sound) and rebuilds
+    that input's decoders, instead of ignoring a "version 0" it has had;
+  - the PMT gains a cue track (PID 0x1FF0, private data registered "KLVA",
+    as GStreamer's own muxer declares KLV), carrying timed KLV cues:
 
-sent at every change, at the moment the new clip's first frame goes out,
-and once a second besides. The key is a private-use SMPTE UL (below); the
-value is UTF-8 JSON.
+        {"clip": "<name>", "dog": true|false, "clock": true|false}
 
-Encoder: v4l2h264enc on a Pi 4 (the hardware encoder, 1080p at most),
-x264enc elsewhere. Sound: AAC, stereo, 48 kHz.
+    at each change and once a second. The DOG and the station clock are not
+    drawn on this path: the Tx keys both over every source (G8YTZ, 12 Dec
+    2026), and these cues tell it which clips want them.
 
 Same interface as player.Mpv, so the engine, the scheduler, the HyperDeck
 and REST controls all work unchanged.
@@ -33,8 +34,13 @@ and REST controls all work unchanged.
 import asyncio
 import json
 import logging
+import os
+import shutil
+import signal
+import subprocess
 import threading
 import time
+import zlib
 from pathlib import Path
 
 from .player import PlayerError
@@ -42,6 +48,8 @@ from .player import PlayerError
 log = logging.getLogger(__name__)
 
 KLV_KEY = bytes.fromhex("060E2B34020B01010E01030101000000")   # private use: Lynx cues
+CUE_PID = 0x1FF0
+TS = 188
 
 
 def klv(value: dict) -> bytes:
@@ -66,6 +74,98 @@ def parse_klv(data: bytes):
         return None
 
 
+def crc32_mpeg(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    for b in data:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+class Rewriter:
+    """Packet by packet: new table versions per clip, a cue track in the PMT,
+    and cue packets on CUE_PID. Sections are assumed to fit one packet,
+    which ffmpeg's PAT and PMT always do."""
+
+    def __init__(self):
+        self.version = 0
+        self.pmt_pids = set()
+        self.cue_cc = 0
+
+    def new_clip(self):
+        self.version = (self.version + 1) % 32
+        self.pmt_pids = set()
+
+    def _section(self, pkt):
+        if not pkt[1] & 0x40:
+            return None, None
+        off = 4
+        if pkt[3] & 0x20:
+            off += 1 + pkt[4]
+        off += 1 + pkt[off]                       # pointer field
+        return off, ((pkt[off + 1] & 0x0F) << 8) | pkt[off + 2]
+
+    def packet(self, pkt: bytes) -> bytes:
+        pid = ((pkt[1] & 0x1F) << 8) | pkt[2]
+        if pid == 0:
+            off, length = self._section(pkt)
+            if off is None:
+                return pkt
+            sec = bytearray(pkt[off:off + 3 + length])
+            for i in range(8, len(sec) - 4, 4):
+                prog = (sec[i] << 8) | sec[i + 1]
+                if prog:
+                    self.pmt_pids.add(((sec[i + 2] & 0x1F) << 8) | sec[i + 3])
+            return self._restamp(pkt, off, sec)
+        if pid in self.pmt_pids:
+            off, length = self._section(pkt)
+            if off is None:
+                return pkt
+            sec = bytearray(pkt[off:off + 3 + length])
+            # add the cue track before the CRC: type 0x06, registration "KLVA"
+            es = bytes([0x06, 0xE0 | (CUE_PID >> 8), CUE_PID & 0xFF, 0xF0, 6,
+                        0x05, 4]) + b"KLVA"
+            if es not in sec:
+                sec = sec[:-4] + es + sec[-4:]
+                n = len(sec) - 3
+                sec[1] = (sec[1] & 0xF0) | (n >> 8)
+                sec[2] = n & 0xFF
+            return self._restamp(pkt, off, sec)
+        return pkt
+
+    def _restamp(self, pkt, off, sec):
+        sec[5] = (sec[5] & 0xC1) | (self.version << 1)
+        body = bytes(sec[:-4])
+        sec = body + crc32_mpeg(body).to_bytes(4, "big")
+        out = bytes(pkt[:off]) + sec
+        if len(out) > TS:
+            return pkt                             # would not fit: leave it be
+        return out + b"\xFF" * (TS - len(out))
+
+    def cue_packets(self, cue: dict) -> bytes:
+        """One PES (private_stream_1, data-aligned, no PTS) holding the KLV,
+        as GStreamer's muxer writes it; split into packets."""
+        data = klv(cue)
+        pes = b"\x00\x00\x01\xBD" + (len(data) + 3).to_bytes(2, "big") + b"\x84\x00\x00" + data
+        out = b""
+        first = True
+        while pes:
+            room = TS - 4
+            chunk = pes[:room]
+            pes = pes[len(chunk):]
+            head = bytes([0x47, (0x40 if first else 0) | (CUE_PID >> 8), CUE_PID & 0xFF])
+            if len(chunk) < room:                  # stuff with an adaptation field
+                stuff = room - len(chunk)
+                af = bytes([stuff - 1]) + (b"\x00" + b"\xFF" * (stuff - 2) if stuff > 1 else b"")
+                out += head + bytes([0x30 | self.cue_cc]) + af + chunk
+            else:
+                out += head + bytes([0x10 | self.cue_cc]) + chunk
+            self.cue_cc = (self.cue_cc + 1) & 0x0F
+            first = False
+        return out
+
+
 class SrtPlayer:
     def __init__(self, cfg, on_event=None):
         self.cfg = cfg
@@ -76,33 +176,20 @@ class SrtPlayer:
         self.eof = False
         self.repeat = False
         self.dog_file = None
-        self._loop = None              # the asyncio loop, for events
-        self._glib = None
-        self._thread = None
-        self.out = None                # the encoder and SRT pipeline
-        self.src = None                # this clip's pipeline
-        self.meta = None
         self.cue = {"clip": "", "dog": False, "clock": False}
-        self._cue_dirty = False
+        self.rw = Rewriter()
+        self._lock = threading.Lock()
+        self.slt = None                # srt-live-transmit, for good
+        self.ff = None                 # this clip's ffmpeg
+        self._pump = None
+        self._loop = None
+        self._t_start = 0.0            # monotonic when this clip started playing
+        self._t_from = 0.0             # clip position it started from
+        self._t_paused = None
+        self._still_encoder = None
         self.connected = False
-        self.started_at = 0.0
-        self.Gst = self.GLib = None
 
-    # ----- set-up -----------------------------------------------------------
-
-    def _size(self):
-        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
-        return w, h
-
-    def _encoder(self):
-        Gst = self.Gst
-        kbps = int(self.cfg.srt_bitrate_k)
-        if Gst.ElementFactory.find("v4l2h264enc"):
-            return (f"v4l2h264enc extra-controls=\"controls,video_bitrate={kbps * 1000},"
-                    f"video_bitrate_mode=1,h264_i_frame_period={int(self.cfg.srt_fps)},"
-                    f"repeat_sequence_header=1\" ! video/x-h264,level=(string)4.1 ")
-        return (f"x264enc tune=zerolatency speed-preset=veryfast bitrate={kbps} "
-                f"key-int-max={int(self.cfg.srt_fps)} ")
+    # ----- the connection, for good -------------------------------------------
 
     def _uri(self):
         u = self.cfg.srt_uri
@@ -112,166 +199,152 @@ class SrtPlayer:
             u += f"&passphrase={self.cfg.srt_passphrase}&pbkeylen=16"
         return u
 
+    def _start_slt(self):
+        if not shutil.which("srt-live-transmit"):
+            raise PlayerError("srt-live-transmit is missing: sudo apt install srt-tools")
+        self.slt = subprocess.Popen(
+            ["srt-live-transmit", "-q", "-a:yes", "-chunk:1316", "file://con", self._uri()],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     async def start(self):
         if not self.cfg.srt_uri:
             raise PlayerError("output is srt but srt_uri is empty")
-        import gi
-        gi.require_version("Gst", "1.0")
-        from gi.repository import Gst, GLib
-        Gst.init(None)
-        self.Gst, self.GLib = Gst, GLib
         self._loop = asyncio.get_running_loop()
-        if self._thread is None or not self._thread.is_alive():
-            self._glib = GLib.MainLoop()
-            self._thread = threading.Thread(target=self._glib.run, daemon=True)
-            self._thread.start()
-        w, h = self._size()
-        fps = int(self.cfg.srt_fps)
-        vcaps = f"video/x-raw,format=I420,width={w},height={h},framerate={fps}/1,pixel-aspect-ratio=1/1"
-        acaps = "audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved"
-        desc = (
-            f"intervideosrc channel=deckv timeout=3600000000000 ! {vcaps} ! queue max-size-buffers=4 ! "
-            f"{self._encoder()} ! h264parse config-interval=-1 ! queue ! mux. "
-            f"interaudiosrc channel=decka ! {acaps} ! audioconvert ! audioresample ! "
-            f"avenc_aac bitrate=192000 ! aacparse ! queue ! mux. "
-            f"appsrc name=meta is-live=true do-timestamp=true format=time "
-            f"caps=meta/x-klv,parsed=true ! queue ! mux. "
-            f"mpegtsmux name=mux alignment=7 ! "
-            f"srtsink uri=\"{self._uri()}\" wait-for-connection=false sync=false")
-        self.out = Gst.parse_launch(desc)
-        self.meta = self.out.get_by_name("meta")
-        bus = self.out.get_bus()
-        bus.add_signal_watch()
-        bus.connect("message", self._on_out_msg)
-        self.out.set_state(Gst.State.PLAYING)
-        # A cue at once, so the muxer's first programme already has the cue
-        # track: added later, it changes the programme under the Tx.
-        self._push_cue()
-        self.started_at = time.monotonic()
-        GLib.timeout_add(1000, self._tick)
-        log.info("SRT output to %s, %dx%d at %d fps, %d kb/s",
-                 self.cfg.srt_uri, w, h, fps, self.cfg.srt_bitrate_k)
+        if self.slt is None or self.slt.poll() is not None:
+            self._start_slt()
+        if self._still_encoder is None:
+            # The Pi 4's hardware encoder if it actually works (being listed
+            # is not enough: ffmpeg lists it on machines with no such device)
+            ok = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                                 "-i", "color=c=black:s=320x240:r=25", "-frames:v", "2",
+                                 "-c:v", "h264_v4l2m2m", "-f", "null", "-"],
+                                capture_output=True).returncode == 0
+            self._still_encoder = "h264_v4l2m2m" if ok else "libx264"
+        threading.Thread(target=self._heartbeat, daemon=True).start()
+        log.info("SRT output to %s (pass-through; stills %s)", self.cfg.srt_uri, self._still_encoder)
 
-    def _on_out_msg(self, bus, msg):
-        Gst = self.Gst
-        if msg.type == Gst.MessageType.ERROR:
-            err, _ = msg.parse_error()
-            log.warning("SRT output: %s", err.message)
-            self.connected = False
-            # srtsink keeps trying by itself; if the pipeline itself died,
-            # rebuild it after a pause
-            self.GLib.timeout_add(3000, self._rebuild_out)
+    def _send(self, data: bytes):
+        with self._lock:
+            try:
+                if self.slt is None or self.slt.poll() is not None:
+                    self._start_slt()
+                self.slt.stdin.write(data)
+                self.slt.stdin.flush()
+                self.connected = True
+            except (BrokenPipeError, OSError):
+                self.connected = False
+                self.slt = None
 
-    def _rebuild_out(self):
-        if self.out is not None:
-            self.out.set_state(self.Gst.State.NULL)
-            self.out = None
-        asyncio.run_coroutine_threadsafe(self.start(), self._loop)
-        return False
-
-    def _tick(self):
+    def _heartbeat(self):
         """Once a second: the cue again, so a Tx that joins late knows."""
-        self._push_cue()
-        try:
-            sink = self.out.get_by_name("srtsink0") if self.out else None
-            stats = sink.get_property("stats") if sink else None
-            self.connected = bool(stats and stats.get_value("bytes-sent-total"))
-        except Exception:
-            pass
-        return self.out is not None
+        while self.slt is not None:
+            time.sleep(1)
+            self._send_cue()
 
-    def _push_cue(self):
-        if self.meta is None:
-            return
-        buf = self.Gst.Buffer.new_wrapped(klv(self.cue))
-        self.meta.emit("push-buffer", buf)
+    def _send_cue(self):
+        self._send(self.rw.cue_packets(self.cue))
 
-    # ----- clips ---------------------------------------------------------------
+    # ----- a clip ---------------------------------------------------------------
 
-    def _build_src(self, path, still):
-        Gst = self.Gst
-        w, h = self._size()
+    def _ffmpeg_args(self, path, still, start):
+        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        vcaps = f"video/x-raw,format=I420,width={w},height={h},framerate={fps}/1,pixel-aspect-ratio=1/1"
-        uri = Path(path).resolve().as_uri()
+        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7",
+                  "-pat_period", "0.2", "pipe:1"]
         if still:
-            desc = (f"uridecodebin uri=\"{uri}\" ! videoconvert ! imagefreeze is-live=true ! "
-                    f"videoscale add-borders=true ! videoconvert ! videorate ! {vcaps} ! "
-                    f"intervideosink channel=deckv "
-                    f"audiotestsrc wave=silence is-live=true ! audio/x-raw,rate=48000,channels=2 ! "
-                    f"audioconvert ! interaudiosink channel=decka")
-        else:
-            desc = (f"uridecodebin name=d uri=\"{uri}\" "
-                    f"d. ! queue ! videoconvert ! videoscale add-borders=true ! videorate ! "
-                    f"videoconvert ! {vcaps} ! intervideosink channel=deckv "
-                    f"d. ! queue ! audioconvert ! audioresample ! "
-                    f"audio/x-raw,format=S16LE,rate=48000,channels=2 ! interaudiosink channel=decka")
-        p = Gst.parse_launch(desc)
-        bus = p.get_bus()
-        bus.add_signal_watch()
-        bus.connect("message", self._on_src_msg)
-        return p
+            enc = (["-c:v", "h264_v4l2m2m", "-b:v", "4M"] if self._still_encoder == "h264_v4l2m2m"
+                   else ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-b:v", "4M"])
+            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re",
+                     "-loop", "1", "-framerate", str(fps), "-i", str(path),
+                     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                     "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                     "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
+                    + ["-c:a", "aac", "-b:a", "96k"] + common)
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"]
+        if start > 0.5:
+            args += ["-ss", f"{start:.2f}"]
+        return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                       "-dn", "-sn"] + common
 
-    def _on_src_msg(self, bus, msg):
-        Gst = self.Gst
-        if msg.src is not self.src and not (self.src and msg.src.has_ancestor(self.src)):
-            return
-        if msg.type == Gst.MessageType.EOS:
-            if self.repeat and not self.is_still:
-                self.src.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, 0)
-            else:
+    def _run(self, path, still, start):
+        """Start this clip's ffmpeg and pump its stream through the relay."""
+        self._stop_ff()
+        self.rw.new_clip()
+        self.eof = False
+        ff = subprocess.Popen(self._ffmpeg_args(path, still, start),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.ff = ff
+        self._t_start, self._t_from, self._t_paused = time.monotonic(), start, None
+        self._send_cue()
+
+        def pump():
+            buf = b""
+            while True:
+                chunk = ff.stdout.read(TS * 7)
+                if not chunk:
+                    break
+                buf += chunk
+                n = len(buf) // TS * TS
+                out = b"".join(self.rw.packet(buf[i:i + TS]) for i in range(0, n, TS))
+                buf = buf[n:]
+                if ff is self.ff:
+                    self._send(out)
+            ff.wait()
+            if ff is self.ff:
+                err = ff.stderr.read().decode(errors="replace").strip()
+                if ff.returncode not in (0, None, -signal.SIGTERM) and err:
+                    log.warning("Clip %s: %s", path, err.splitlines()[-1])
+                if self.repeat and not still:
+                    self._run(path, still, 0.0)
+                    return
                 self.eof = True
-                if self.on_event:
+                if self.on_event and self._loop:
                     self._loop.call_soon_threadsafe(self.on_event, {"event": "end-file"})
-        elif msg.type == Gst.MessageType.ERROR:
-            err, _ = msg.parse_error()
-            log.warning("Clip %s: %s", self.current, err.message)
-            self.eof = True
+        self._pump = threading.Thread(target=pump, daemon=True)
+        self._pump.start()
+
+    def _stop_ff(self):
+        ff, self.ff = self.ff, None
+        if ff and ff.poll() is None:
+            try:
+                ff.send_signal(signal.SIGCONT)
+                ff.terminate()
+                ff.wait(timeout=2)
+            except (subprocess.TimeoutExpired, ProcessLookupError):
+                ff.kill()
 
     async def load(self, path, still=False, repeat=False, play=False, timeout=None):
-        if self.out is None:
+        if self.slt is None:
             await self.start()
-        Gst = self.Gst
-        timeout = timeout if timeout is not None else self.cfg.load_timeout
-        old = self.src
-        try:
-            new = self._build_src(path, still)
-        except Exception as exc:
-            raise PlayerError(f"cannot play {path}: {exc}")
-        new.set_state(Gst.State.PAUSED)
-        ok = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: new.get_state(int(timeout * Gst.SECOND))[0])
-        if ok == Gst.StateChangeReturn.FAILURE:
-            new.set_state(Gst.State.NULL)
-            raise PlayerError(f"clip did not load within {timeout} s: {path}")
-        if old is not None:
-            old.set_state(Gst.State.NULL)
-        self.src = new
-        self.current, self.is_still, self.repeat, self.eof = Path(path), still, repeat, False
-        self.paused = True
+        if not Path(path).is_file():
+            raise PlayerError(f"no such clip: {path}")
+        self._stop_ff()
+        self.current, self.is_still, self.repeat = Path(path), still, repeat
         name = Path(path).stem
         self.cue.update(clip=name, clock=name.lower().endswith("clock"))
+        self.paused = True
+        self._pending = (path, still)
         if play:
             await self.play()
         else:
-            self._push_cue()
+            self._send_cue()
+
+    # ----- the DOG and the clock: cues for the Tx ---------------------------------
 
     @property
     def proc(self):
-        """The engine's "is the player there" test (mpv's process)."""
-        return self.out
+        return self.slt
 
     async def rc(self, *a, **k):
-        return None                      # VLC-era speed control: not on this path
+        return None
 
     async def command(self, *args, timeout=None):
-        """mpv commands the scheduler sends the station clock, turned into cues
-        for the Tx, which draws the clock now."""
-        if len(args) >= 2 and args[0] == "script-message":
-            if args[1] == "lynxclock-fadeout" and len(args) > 2:
-                self.cue["clock_fade"] = float(args[2])
-                self._push_cue()
-                self.cue.pop("clock_fade", None)
+        """The scheduler's station-clock messages, turned into cues."""
+        if len(args) >= 3 and args[0] == "script-message" and args[1] == "lynxclock-fadeout":
+            self.cue["clock_fade"] = float(args[2])
+            self._send_cue()
+            self.cue.pop("clock_fade", None)
         return None
 
     async def get(self, prop, default=None):
@@ -280,59 +353,65 @@ class SrtPlayer:
     async def set(self, prop, value):
         return None
 
-    # ----- the DOG and the clock: cues for the Tx --------------------------------
-
     async def screen_size(self):
-        return self._size()
+        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
+        return w, h
 
     async def show_dog(self, raw, w, h):
         self.dog_file = raw
         if not self.cue["dog"]:
             self.cue["dog"] = True
-            self._push_cue()
+            self._send_cue()
 
     async def hide_dog(self):
         self.dog_file = None
         if self.cue["dog"]:
             self.cue["dog"] = False
-            self._push_cue()
+            self._send_cue()
 
     async def audio_delay(self):
-        return None                      # no HDMI path to wait for
+        return None
 
     async def clock_settings(self):
-        return None                      # the clock is drawn by the Tx
+        return None
 
     # ----- transport ---------------------------------------------------------------
 
     async def play(self):
-        if self.src is not None:
-            self.src.set_state(self.Gst.State.PLAYING)
+        if self.ff is not None and self.ff.poll() is None and self._t_paused is not None:
+            self.ff.send_signal(signal.SIGCONT)      # resume where it held
+            self._t_start += time.monotonic() - self._t_paused
+            self._t_paused = None
+        elif self.current is not None and (self.ff is None or self.ff.poll() is not None):
+            self._run(self.current, self.is_still, 0.0)
         self.paused = False
-        self._push_cue()
 
     async def pause(self):
-        if self.src is not None:
-            self.src.set_state(self.Gst.State.PAUSED)
+        """Hold: the clip's ffmpeg is stopped where it is (the Tx holds the
+        last frame meanwhile)."""
+        if self.ff is not None and self.ff.poll() is None and self._t_paused is None:
+            self.ff.send_signal(signal.SIGSTOP)
+            self._t_paused = time.monotonic()
         self.paused = True
 
     async def seek(self, seconds):
-        if self.src is not None:
-            self.src.seek_simple(self.Gst.Format.TIME,
-                                 self.Gst.SeekFlags.FLUSH | self.Gst.SeekFlags.KEY_UNIT,
-                                 int(float(seconds) * self.Gst.SECOND))
+        if self.current is not None and not self.is_still:
+            was_paused = self.paused
+            self._run(self.current, False, float(seconds))
+            if was_paused:
+                await self.pause()
 
     async def get_time(self):
-        if self.src is None:
+        if self.ff is None:
             return 0.0
-        ok, pos = self.src.query_position(self.Gst.Format.TIME)
-        return pos / self.Gst.SECOND if ok and pos >= 0 else 0.0
+        now = self._t_paused or time.monotonic()
+        return self._t_from + max(0.0, now - self._t_start)
 
     async def at_end(self):
         return False if self.is_still else self.eof
 
     async def is_alive(self):
-        return self.out is not None and self._thread is not None and self._thread.is_alive()
+        return self.slt is not None and self.slt.poll() is None
 
     async def health(self):
         return {"decoderDrops": 0, "lateFrames": 0, "srtConnected": self.connected}
@@ -342,12 +421,14 @@ class SrtPlayer:
             await asyncio.sleep(1)
 
     async def kill(self):
-        for p in (self.src, self.out):
-            if p is not None:
-                p.set_state(self.Gst.State.NULL)
-        self.src = self.out = self.meta = None
+        self._stop_ff()
+        slt, self.slt = self.slt, None
+        if slt and slt.poll() is None:
+            slt.terminate()
+            try:
+                slt.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                slt.kill()
 
     async def close(self):
         await self.kill()
-        if self._glib is not None:
-            self._glib.quit()

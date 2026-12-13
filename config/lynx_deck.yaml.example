@@ -74,3 +74,14 @@ repo_dir: ""
 # Day-to-day settings (default clip, behaviour, still duration, volume) are
 # edited in the web UI and saved here, then applied over this file at startup.
 state_file: "config/state.json"
+
+# Output: hdmi (the default: mpv on the Pi's HDMI, the DOG and station clock
+# drawn here) or srt: each clip sent as it is stored (4K, 5.1 and all) over
+# one SRT connection to a Lynx-Tx SRT input, which draws the DOG and clock
+# from the cues the Deck sends with it. Stills are encoded at srt_size.
+# output: srt
+# srt_uri: srt://192.168.40.100:9103     # the Tx, and the input's port (a Listener)
+# srt_latency: 500                        # ms
+# srt_passphrase: ""
+# srt_size: 1920x1080                     # for stills
+# srt_fps: 25
