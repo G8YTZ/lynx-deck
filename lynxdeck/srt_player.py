@@ -38,6 +38,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import zlib
@@ -177,11 +178,10 @@ class SrtPlayer:
         self.repeat = False
         self.dog_file = None
         self.cue = {"clip": "", "dog": False, "clock": False}
-        self.rw = Rewriter()
-        self._lock = threading.Lock()
-        self.slt = None                # srt-live-transmit, for good
-        self.ff = None                 # this clip's ffmpeg
-        self._pump = None
+        self.relay = None              # srt_relay.py: the connection and every packet
+        self._out = threading.Lock()   # commands to the relay
+        self.gen = 0                   # this clip's number, to match its events
+        self.ff_pid = None             # this clip's ffmpeg, while it runs
         self._loop = None
         self._t_start = 0.0            # monotonic when this clip started playing
         self._t_from = 0.0             # clip position it started from
@@ -205,19 +205,69 @@ class SrtPlayer:
             u += f"&passphrase={self.cfg.srt_passphrase}&pbkeylen=16"
         return u
 
-    def _start_slt(self):
+    def _start_relay(self):
         if not shutil.which("srt-live-transmit"):
             raise PlayerError("srt-live-transmit is missing: sudo apt install srt-tools")
-        self.slt = subprocess.Popen(
-            ["srt-live-transmit", "-q", "-a:yes", "-chunk:1316", "file://con", self._uri()],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Its own process, so nothing the Deck does (an upload at full speed)
+        # can hold up a packet (see srt_relay.py).
+        self.relay = subprocess.Popen(
+            [sys.executable, "-m", "lynxdeck.srt_relay", self._uri()],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        threading.Thread(target=self._events, args=(self.relay,), daemon=True).start()
+        self._tell(op="cue", cue=self.cue)
+
+    def _tell(self, **cmd):
+        with self._out:
+            try:
+                if self.relay is None or self.relay.poll() is not None:
+                    self._start_relay_locked()
+                self.relay.stdin.write(json.dumps(cmd) + "\n")
+                self.relay.stdin.flush()
+            except (BrokenPipeError, OSError) as exc:
+                log.warning("SRT relay: %s", exc)
+                self.relay = None
+
+    def _start_relay_locked(self):
+        self._out.release()
+        try:
+            self._start_relay()
+        finally:
+            self._out.acquire()
+
+    def _events(self, relay):
+        for line in relay.stdout:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            kind = ev.get("ev")
+            if kind == "link":
+                self.connected = ev["up"]
+                log.info("SRT link %s", "up" if ev["up"] else "down: redialling")
+            elif kind == "started" and ev["gen"] == self.gen:
+                self.ff_pid = ev["pid"]
+            elif kind == "end" and ev["gen"] == self.gen:
+                self.ff_pid = None
+                rc = ev.get("rc")
+                if rc not in (0, None, -signal.SIGTERM) and ev.get("err"):
+                    log.warning("Clip %s: %s", self.current, ev["err"])
+                if rc == -signal.SIGTERM:
+                    continue                   # stopped by us
+                if self.repeat and not self.is_still:
+                    self._run(self.current, False, 0.0)
+                    continue
+                self.eof = True
+                if self.on_event and self._loop:
+                    self._loop.call_soon_threadsafe(self.on_event, {"event": "end-file"})
+        log.warning("SRT relay ended")
 
     async def start(self):
         if not self.cfg.srt_uri:
             raise PlayerError("output is srt but srt_uri is empty")
         self._loop = asyncio.get_running_loop()
-        if self.slt is None or self.slt.poll() is not None:
-            self._start_slt()
+        if self.relay is None or self.relay.poll() is not None:
+            self._start_relay()
         if self._still_encoder is None:
             # The Pi 4's hardware encoder if it actually works (being listed
             # is not enough: ffmpeg lists it on machines with no such device)
@@ -234,29 +284,10 @@ class SrtPlayer:
                                capture_output=True, text=True).stdout
             self._no_burst = (["-readrate_initial_burst", "0"]
                               if "readrate_initial_burst" in h else [])
-        threading.Thread(target=self._heartbeat, daemon=True).start()
         log.info("SRT output to %s (pass-through; stills %s)", self.cfg.srt_uri, self._still_encoder)
 
-    def _send(self, data: bytes):
-        with self._lock:
-            try:
-                if self.slt is None or self.slt.poll() is not None:
-                    self._start_slt()
-                self.slt.stdin.write(data)
-                self.slt.stdin.flush()
-                self.connected = True
-            except (BrokenPipeError, OSError):
-                self.connected = False
-                self.slt = None
-
-    def _heartbeat(self):
-        """Once a second: the cue again, so a Tx that joins late knows."""
-        while self.slt is not None:
-            time.sleep(1)
-            self._send_cue()
-
     def _send_cue(self):
-        self._send(self.rw.cue_packets(self.cue))
+        self._tell(op="cue", cue=dict(self.cue))
 
     # ----- a clip ---------------------------------------------------------------
 
@@ -282,54 +313,32 @@ class SrtPlayer:
                        "-dn", "-sn"] + common
 
     def _run(self, path, still, start):
-        """Start this clip's ffmpeg and pump its stream through the relay."""
-        self._stop_ff()
-        self.rw.new_clip()
+        """This clip, from start, through the relay."""
+        self.gen += 1
+        self.ff_pid = None
         self.eof = False
-        ff = subprocess.Popen(self._ffmpeg_args(path, still, start),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.ff = ff
         self._t_start, self._t_from, self._t_paused = time.monotonic(), start, None
         self._send_cue()
-
-        def pump():
-            buf = b""
-            while True:
-                chunk = ff.stdout.read(TS * 7)
-                if not chunk:
-                    break
-                buf += chunk
-                n = len(buf) // TS * TS
-                out = b"".join(self.rw.packet(buf[i:i + TS]) for i in range(0, n, TS))
-                buf = buf[n:]
-                if ff is self.ff:
-                    self._send(out)
-            ff.wait()
-            if ff is self.ff:
-                err = ff.stderr.read().decode(errors="replace").strip()
-                if ff.returncode not in (0, None, -signal.SIGTERM) and err:
-                    log.warning("Clip %s: %s", path, err.splitlines()[-1])
-                if self.repeat and not still:
-                    self._run(path, still, 0.0)
-                    return
-                self.eof = True
-                if self.on_event and self._loop:
-                    self._loop.call_soon_threadsafe(self.on_event, {"event": "end-file"})
-        self._pump = threading.Thread(target=pump, daemon=True)
-        self._pump.start()
+        self._tell(op="play", gen=self.gen,
+                   args=self._ffmpeg_args(Path(path).resolve(), still, start))
 
     def _stop_ff(self):
-        ff, self.ff = self.ff, None
-        if ff and ff.poll() is None:
+        self.gen += 1                    # its end is not news
+        self.ff_pid = None
+        self._t_start, self._t_paused = 0.0, None
+        self._tell(op="stop")
+
+    def _signal_ff(self, sig):
+        if self.ff_pid:
             try:
-                ff.send_signal(signal.SIGCONT)
-                ff.terminate()
-                ff.wait(timeout=2)
-            except (subprocess.TimeoutExpired, ProcessLookupError):
-                ff.kill()
+                os.kill(self.ff_pid, sig)
+                return True
+            except ProcessLookupError:
+                self.ff_pid = None
+        return False
 
     async def load(self, path, still=False, repeat=False, play=False, timeout=None):
-        if self.slt is None:
+        if self.relay is None:
             await self.start()
         if not Path(path).is_file():
             raise PlayerError(f"no such clip: {path}")
@@ -348,7 +357,7 @@ class SrtPlayer:
 
     @property
     def proc(self):
-        return self.slt
+        return self.relay
 
     async def rc(self, *a, **k):
         return None
@@ -359,6 +368,7 @@ class SrtPlayer:
             self.cue["clock_fade"] = float(args[2])
             self._send_cue()
             self.cue.pop("clock_fade", None)
+            self._send_cue()
         return None
 
     async def get(self, prop, default=None):
@@ -392,19 +402,17 @@ class SrtPlayer:
     # ----- transport ---------------------------------------------------------------
 
     async def play(self):
-        if self.ff is not None and self.ff.poll() is None and self._t_paused is not None:
-            self.ff.send_signal(signal.SIGCONT)      # resume where it held
-            self._t_start += time.monotonic() - self._t_paused
+        if self._t_paused is not None and self._signal_ff(signal.SIGCONT):
+            self._t_start += time.monotonic() - self._t_paused      # resume where it held
             self._t_paused = None
-        elif self.current is not None and (self.ff is None or self.ff.poll() is not None):
+        elif self.current is not None and self.ff_pid is None:
             self._run(self.current, self.is_still, 0.0)
         self.paused = False
 
     async def pause(self):
         """Hold: the clip's ffmpeg is stopped where it is (the Tx holds the
         last frame meanwhile)."""
-        if self.ff is not None and self.ff.poll() is None and self._t_paused is None:
-            self.ff.send_signal(signal.SIGSTOP)
+        if self._t_paused is None and self._signal_ff(signal.SIGSTOP):
             self._t_paused = time.monotonic()
         self.paused = True
 
@@ -413,10 +421,14 @@ class SrtPlayer:
             was_paused = self.paused
             self._run(self.current, False, float(seconds))
             if was_paused:
+                for _ in range(20):          # its pid arrives from the relay
+                    if self.ff_pid:
+                        break
+                    await asyncio.sleep(0.05)
                 await self.pause()
 
     async def get_time(self):
-        if self.ff is None:
+        if not self._t_start:
             return 0.0
         now = self._t_paused or time.monotonic()
         return self._t_from + max(0.0, now - self._t_start)
@@ -425,7 +437,7 @@ class SrtPlayer:
         return False if self.is_still else self.eof
 
     async def is_alive(self):
-        return self.slt is not None and self.slt.poll() is None
+        return self.relay is not None and self.relay.poll() is None
 
     async def health(self):
         return {"decoderDrops": 0, "lateFrames": 0, "srtConnected": self.connected}
@@ -435,14 +447,13 @@ class SrtPlayer:
             await asyncio.sleep(1)
 
     async def kill(self):
-        self._stop_ff()
-        slt, self.slt = self.slt, None
-        if slt and slt.poll() is None:
-            slt.terminate()
+        relay, self.relay = self.relay, None
+        if relay and relay.poll() is None:
             try:
-                slt.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                slt.kill()
+                relay.stdin.close()          # the relay stops its clip and the link
+                relay.wait(timeout=3)
+            except (subprocess.TimeoutExpired, OSError):
+                relay.kill()
 
     async def close(self):
         await self.kill()
