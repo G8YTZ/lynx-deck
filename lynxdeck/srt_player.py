@@ -187,6 +187,7 @@ class SrtPlayer:
         self._t_from = 0.0             # clip position it started from
         self._t_paused = None
         self._still_encoder = None
+        self._no_burst = []            # see start()
         self.connected = False
 
     # ----- the connection, for good -------------------------------------------
@@ -194,7 +195,12 @@ class SrtPlayer:
     def _uri(self):
         u = self.cfg.srt_uri
         sep = "&" if "?" in u else "?"
-        u += f"{sep}mode=caller&latency={int(self.cfg.srt_latency)}"
+        # maxbw: SRT otherwise paces to the rate it has measured, so a big
+        # keyframe went out over a few hundred ms and the Tx got its
+        # pictures in bursts (GB3JT, 13 Dec 2026). 100 Mb/s: a LAN or a
+        # good link; the average is the clip's own.
+        u += (f"{sep}mode=caller&latency={int(self.cfg.srt_latency)}"
+              f"&maxbw={int(getattr(self.cfg, 'srt_maxbw_mbps', 100)) * 125000}")
         if self.cfg.srt_passphrase:
             u += f"&passphrase={self.cfg.srt_passphrase}&pbkeylen=16"
         return u
@@ -220,6 +226,14 @@ class SrtPlayer:
                                  "-c:v", "h264_v4l2m2m", "-f", "null", "-"],
                                 capture_output=True).returncode == 0
             self._still_encoder = "h264_v4l2m2m" if ok else "libx264"
+            # ffmpeg 6.1 on sends the first half second of each clip at
+            # once (-re's initial burst); the Tx sets its timing by the first
+            # frame, so every frame after ran half a second short of time
+            # and the picture stuttered after each clip change.
+            h = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"],
+                               capture_output=True, text=True).stdout
+            self._no_burst = (["-readrate_initial_burst", "0"]
+                              if "readrate_initial_burst" in h else [])
         threading.Thread(target=self._heartbeat, daemon=True).start()
         log.info("SRT output to %s (pass-through; stills %s)", self.cfg.srt_uri, self._still_encoder)
 
@@ -254,14 +268,14 @@ class SrtPlayer:
         if still:
             enc = (["-c:v", "h264_v4l2m2m", "-b:v", "4M"] if self._still_encoder == "h264_v4l2m2m"
                    else ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-b:v", "4M"])
-            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re",
+            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst + [
                      "-loop", "1", "-framerate", str(fps), "-i", str(path),
                      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                      "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
                             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                      "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
                     + ["-c:a", "aac", "-b:a", "96k"] + common)
-        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"]
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
         if start > 0.5:
             args += ["-ss", f"{start:.2f}"]
         return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
