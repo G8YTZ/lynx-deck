@@ -18,6 +18,7 @@ Events go out on stdout, likewise:
     {"ev": "started", "gen": n, "pid": p}
     {"ev": "end", "gen": n, "rc": rc, "err": "last line of ffmpeg's errors"}
     {"ev": "link", "up": true|false}
+    {"ev": "onair", "what": "clip"|"black"|"nothing"}
 stdin closing (the Deck gone) ends the relay, its clip and the connection.
 
 THE FILLER (G8YTZ, 14 Dec 2026): once the Deck stopped, the Tx got only
@@ -103,6 +104,7 @@ class Relay:
         the filler goes on air until one does."""
         with self.sw:
             self.on_air = None
+        self.event(ev="onair", what="nothing")
         t = threading.Timer(self.IDLE_S, self.start_filler)
         t.daemon = True
         t.start()
@@ -116,6 +118,7 @@ class Relay:
                                     stderr=subprocess.PIPE)
             self.fill, self.on_air, self.cut_at_pat = fill, fill, True
             self.rw.new_clip()
+        self.event(ev="onair", what="black")
         threading.Thread(target=self.pump, args=(fill, None), daemon=True).start()
 
     def end_filler(self):
@@ -158,6 +161,7 @@ class Relay:
                     self.on_air, self.cut_at_pat = ff, True
                     self.rw.new_clip()
                     self.end_filler()
+                    self.event(ev="onair", what="clip")
                 if ff is self.on_air:
                     i = 0
                     if self.cut_at_pat:

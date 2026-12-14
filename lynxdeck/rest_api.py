@@ -99,6 +99,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
     async def output():
         """What the HDMI output is really doing, and what is playing on it."""
         info = await sysinfo.output(cfg)
+        if cfg.output == "srt" and hasattr(engine.player, "status"):
+            info["srt"] = engine.player.status()
         clip = engine.library.get(engine.clip_id)
         if clip:
             info["clip"] = {"name": clip.name, "kind": clip.kind,
@@ -146,6 +148,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
             applied = state.save(body)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+        if "srtUri" in applied and hasattr(engine.player, "relink"):
+            await engine.player.relink()
         await engine.library.scan()
         engine.notify_library_changed()
         if {"clockOffset", "clockSecond"} & applied.keys():

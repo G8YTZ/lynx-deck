@@ -120,6 +120,7 @@ PAGE = r"""<!doctype html>
     </div>
     <table class="kv">
       <tr><th>Output</th><td id="s-output">-</td></tr>
+      <tr id="r-srt" style="display:none"><th>SRT to the Tx</th><td id="s-srt">-</td></tr>
       <tr><th>Playing</th><td id="s-clip">-</td></tr>
       <tr><th>Controllers</th><td id="s-ctrl">-</td></tr>
       <tr><th>Network</th><td id="s-net">-</td></tr>
@@ -134,6 +135,9 @@ PAGE = r"""<!doctype html>
   <div class="panel">
     <strong>Settings</strong>
     <table class="kv" style="margin-top:8px">
+      <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
+        <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
+        <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
       <tr><th>Default clip</th><td>
         <select id="set-defaultClip"></select></td></tr>
       <tr><th>Default behaviour</th><td>
@@ -324,8 +328,22 @@ async function loadStatus() {
       out += ` \u00b7 reported as <span class="${mismatch ? 'warn' : ''}">${o.configured}</span>`;
       if (mismatch) out += ' <span class="warn">- does not match the output</span>';
     }
+    if (o.srt) {
+      // The SRT output: the link, since when, and what is going out
+      const x = o.srt, ago = x.since ? Math.max(0, Math.round(Date.now() / 1000 - x.since)) : null;
+      const age = ago === null ? '' : ago < 120 ? ` ${ago} s` : ago < 7200
+        ? ` ${Math.round(ago / 60)} min` : ` ${Math.round(ago / 3600)} h`;
+      const link = x.connected ? `<span class="ok">up</span>${age ? ' for' + age : ''}`
+                               : `<span class="warn">down${age ? ' for' + age : ''}: redialling</span>`;
+      const air = {clip: 'the clip', black: 'black (nothing playing)', nothing: 'nothing (between clips)'}[x.onAir] || x.onAir;
+      document.getElementById('s-srt').innerHTML =
+        `${x.uri} \u00b7 link ${link} \u00b7 sending ${air}` +
+        ` <span class="muted">\u00b7 stills and black ${String(x.codec).toUpperCase()} ${x.size}</span>`;
+      document.getElementById('r-srt').style.display = '';
+      out = 'SRT (no HDMI picture)';
+    }
     document.getElementById('s-output').innerHTML =
-      o.connected ? out : `<span class="warn">${out}</span>`;
+      (o.connected || o.srt) ? out : `<span class="warn">${out}</span>`;
 
     document.getElementById('s-clip').textContent = o.clip
       ? `${o.clip.name} \u00b7 ${o.clip.kind} ${o.clip.codec} \u00b7 at end: ${o.clip.behaviour}`
@@ -376,6 +394,8 @@ async function loadSettings() {
   document.getElementById('set-audioDelay').value = s.audioDelay;
   document.getElementById('set-clockOffset').value = s.clockOffset;
   document.getElementById('set-clockSecond').value = s.clockSecond;
+  document.getElementById('set-srtUri').value = s.srtUri || '';
+  document.getElementById('r-set-srt').style.display = s.srtUri ? '' : 'none';
 }
 
 async function saveSettings() {
@@ -390,6 +410,8 @@ async function saveSettings() {
       audioDelay: Number(document.getElementById('set-audioDelay').value),
       clockOffset: Number(document.getElementById('set-clockOffset').value),
       clockSecond: document.getElementById('set-clockSecond').value,
+      ...(document.getElementById('set-srtUri').value.trim()
+          ? {srtUri: document.getElementById('set-srtUri').value.trim()} : {}),
     });
     msg.textContent = 'Saved.';
     setTimeout(() => msg.textContent = '', 3000);

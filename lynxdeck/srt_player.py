@@ -292,6 +292,8 @@ class SrtPlayer:
         self._stills_lock = threading.Lock()
         self._filler_args = None       # black between clips, once encoded
         self.connected = False
+        self.link_since = None         # when the link last came up or went down
+        self.on_air = "nothing"        # clip, black or nothing, as the relay says
 
     # ----- the connection, for good -------------------------------------------
 
@@ -333,6 +335,30 @@ class SrtPlayer:
                 log.warning("SRT relay: %s", exc)
                 self.relay = None
 
+    def status(self):
+        """For the web page: where it sends, the link, what is on air."""
+        return {"uri": self.cfg.srt_uri, "connected": self.connected,
+                "since": self.link_since, "onAir": self.on_air,
+                "codec": self._fmt(), "size": self.cfg.srt_size}
+
+    async def relink(self):
+        """A new address: a fresh relay to it, the clip on air carrying on."""
+        pos = await self.get_time()
+        playing = bool(self._t_start) and not self.paused and self.current is not None
+        with self._out:
+            old, self.relay = self.relay, None
+        if old is not None and old.poll() is None:
+            try:
+                old.stdin.close()
+                old.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                old.kill()
+        self.connected, self.link_since, self.on_air = False, None, "nothing"
+        self._start_relay()
+        if playing:
+            self._run(self.current, self.is_still, 0.0 if self.is_still else pos)
+        log.info("SRT output now to %s", self.cfg.srt_uri)
+
     def _start_relay_locked(self):
         self._out.release()
         try:
@@ -347,8 +373,11 @@ class SrtPlayer:
             except ValueError:
                 continue
             kind = ev.get("ev")
-            if kind == "link":
+            if kind == "onair":
+                self.on_air = ev.get("what", "nothing")
+            elif kind == "link":
                 self.connected = ev["up"]
+                self.link_since = time.time()
                 log.info("SRT link %s", "up" if ev["up"] else "down: redialling")
             elif kind == "started" and ev["gen"] == self.gen:
                 self.ff_pid = ev["pid"]

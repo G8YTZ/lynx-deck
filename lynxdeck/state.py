@@ -23,6 +23,7 @@ EDITABLE = {
     "clockTown": ("clock_town", str),
     "clockWeb": ("clock_web", str),
     "clockClip": ("clock_clip", int),
+    "srtUri": ("srt_uri", str),
 }
 
 
@@ -82,6 +83,11 @@ class State:
                 raise ValueError(key + " is too long (40 characters at most)")
             if key == "clockClip" and not 1 <= typed <= 99:
                 raise ValueError("clockClip must be between 1 and 99")
+            if key == "srtUri":
+                typed = typed.strip()
+                import re
+                if not re.fullmatch(r"srt://[A-Za-z0-9.\-\[\]:]+:\d{1,5}", typed):
+                    raise ValueError("srtUri must be srt://host:port (the Tx and its input's port)")
             setattr(self.cfg, attr, typed)
             applied[key] = typed
         merged = self.current()
