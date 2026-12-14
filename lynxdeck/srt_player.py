@@ -189,6 +189,7 @@ class SrtPlayer:
         self._still_encoder = None
         self._no_burst = []            # see start()
         self._stills_lock = threading.Lock()
+        self._filler_args = None       # black between clips, once encoded
         self.connected = False
 
     # ----- the connection, for good -------------------------------------------
@@ -217,6 +218,8 @@ class SrtPlayer:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         threading.Thread(target=self._events, args=(self.relay,), daemon=True).start()
         self._tell(op="cue", cue=self.cue)
+        if self._filler_args:
+            self._tell(op="filler", args=self._filler_args)
 
     def _tell(self, **cmd):
         with self._out:
@@ -368,7 +371,45 @@ class SrtPlayer:
                 log.warning("Still %s: %s", Path(path).name,
                             r.stderr.decode(errors="replace").strip().splitlines()[-1:] or "failed")
 
+    # ----- the filler: black with silence between clips (see srt_relay.py) -----
+
+    def _filler_cache(self):
+        w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
+        return (Path(self.cfg.media_dir) / ".stills"
+                / f"_black.{w}x{h}.{int(self.cfg.srt_fps)}.ts")
+
+    def _filler(self):
+        """Encoded once (a keyframe every 5 frames, so the relay can cut to
+        it within a fifth of a second), then handed to the relay to loop."""
+        out = self._filler_cache()
+        if not out.is_file():
+            w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
+            fps = int(self.cfg.srt_fps)
+            enc = (["-c:v", "h264_v4l2m2m", "-b:v", "500k"] if self._still_encoder == "h264_v4l2m2m"
+                   else ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "500k"])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_suffix(".part")
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                                "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={fps}",
+                                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2",
+                                "-g", "5", "-pix_fmt", "yuv420p"] + enc
+                               + ["-c:a", "aac", "-b:a", "96k", "-f", "mpegts", str(tmp)],
+                               capture_output=True)
+            if r.returncode != 0 or not tmp.is_file():
+                tmp.unlink(missing_ok=True)
+                log.warning("SRT filler: %s", r.stderr.decode(errors="replace").strip()
+                            .splitlines()[-1:] or "failed")
+                return
+            tmp.rename(out)
+        self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                             + ["-stream_loop", "-1", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0",
+                                "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
+                                "-muxdelay", "0.7", "-pat_period", "0.2", "pipe:1"])
+        self._tell(op="filler", args=self._filler_args)
+        log.info("SRT filler ready: black between clips")
+
     def _encode_stills(self):
+        self._filler()
         try:
             pics = [p for p in Path(self.cfg.media_dir).iterdir()
                     if p.is_file() and not p.name.startswith(".")
