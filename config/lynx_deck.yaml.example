@@ -87,4 +87,8 @@ state_file: "config/state.json"
 # srt_size: 3840x2160                     # stills and the black between clips:
 # srt_codec: hevc                         #   make them the clips' format (hevc or h264),
 #                                         #   so a cut to one never changes the stream
+# srt_audio: ac3                          # house sound, as broadcasters: every clip's
+#                                         #   sound goes out as AC-3 (stereo as 2.0, AC-3
+#                                         #   5.1 passed through), so AAC to 5.1 never
+#                                         #   breaks the stream; copy = sound as stored
 # srt_fps: 25

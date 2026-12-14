@@ -119,6 +119,7 @@ class Rewriter:
         self.clock0 = None            # (PCR, monotonic): the stream's clock from the start
         self.mark = None              # this packet's due time (90 kHz), if it has one
         self.last_sent = None         # the last mark actually sent (the relay sets it)
+        self.max_vdts = None          # the latest picture decode time written
 
     def new_clip(self):
         """The next packets come from another source (a clip, the filler)."""
@@ -145,6 +146,13 @@ class Rewriter:
         # clear of the last source's pictures: the last mark sent is a PCR,
         # and pictures sent with it can be due a frame or two after it
         after = (last + 9000) % WRAP                          # 0.1 s
+        if self.max_vdts is not None:
+            # and after the last picture's own decode time: a thin source
+            # (the black) carries PCRs sparsely, so pictures can be due well
+            # after the last PCR sent
+            clear = (self.max_vdts - MUXDELAY_90K + 1800) % WRAP
+            if (clear - after) % WRAP < WRAP // 2:
+                after = clear
         return after if (after - clock) % WRAP < WRAP // 2 else clock
 
     def _shift(self, t, is_pcr):
@@ -194,6 +202,9 @@ class Rewriter:
             pts = self._read_ts(pkt, off + 9)
             dts = self._read_ts(pkt, off + 14) if flags == 3 else None
             first = self._shift(dts if dts is not None else pts, False)
+            if 0xE0 <= pkt[off + 3] <= 0xEF:               # a picture
+                if self.max_vdts is None or (first - self.max_vdts) % WRAP < WRAP // 2:
+                    self.max_vdts = first
             if dts is not None:
                 self._write_ts(pkt, off + 14, first)
                 self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
@@ -519,8 +530,9 @@ class SrtPlayer:
             args += ["-ss", f"{start:.3f}"]
         if t_out and t_out > start:
             args += ["-to", f"{t_out:.3f}"]
-        return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
-                       "-dn", "-sn"] + common
+        extra_in, audio = self._audio_args(path)
+        return (args + ["-i", str(path)] + extra_in + ["-map", "0:v:0", "-c:v", "copy"]
+                + audio + ["-dn", "-sn"] + common)
 
     # ----- stills, encoded ahead ------------------------------------------------
     # A still has no stream to copy, so it was encoded at the cut: most of a
@@ -552,7 +564,55 @@ class SrtPlayer:
         return ["-c:v", "libx264", "-preset", "veryfast", "-b:v", rate, "-g", str(gop)]
 
     def _fmt(self):
-        return f"{getattr(self.cfg, 'srt_codec', 'h264').lower()}"
+        return f"{getattr(self.cfg, 'srt_codec', 'h264').lower()}.{self._house_audio()}"
+
+    # ----- house sound: one audio format on the stream ---------------------------
+    # Stereo clips carry AAC and 5.1 clips AC-3: every change between them
+    # changed the stream's sound format, receivers rebuilt their sound
+    # decoders and the stream dropped; the black (AAC) between two 5.1
+    # clips made it two changes at once, and the receiver raced to catch up
+    # (GB3JT, 14 Dec 2026). Broadcasters send everything as AC-3: stereo as
+    # 2.0, surround as 5.1, and a decoder follows a change between them
+    # within AC-3 without a break. Only the sound is converted, and only
+    # when it is not AC-3 already; the pictures are never touched.
+
+    def _house_audio(self):
+        a = str(getattr(self.cfg, "srt_audio", "ac3")).lower()
+        return "ac3" if a == "ac3" else "aac"
+
+    def _audio_info(self, path):
+        """(codec, channels) of a clip's first sound, or None; cached."""
+        try:
+            key = (str(path), Path(path).stat().st_mtime_ns)
+        except OSError:
+            return None
+        cache = self.__dict__.setdefault("_audio_cache", {})
+        if key not in cache:
+            gentle = (["nice", "-n", "19"] if shutil.which("nice") else [])
+            r = subprocess.run(gentle + ["ffprobe", "-v", "error", "-select_streams", "a:0",
+                                         "-show_entries", "stream=codec_name,channels",
+                                         "-of", "csv=p=0", str(path)],
+                               capture_output=True, text=True)
+            # (a .ts lists each stream twice, under its programme too)
+            lines = [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
+            parts = lines[0].strip().strip(",").split(",") if lines else []
+            cache[key] = (parts[0], int(parts[1])) if len(parts) >= 2 and parts[1].isdigit() else None
+        return cache[key]
+
+    def _audio_args(self, path):
+        """Input additions and output options for a clip's sound."""
+        if str(getattr(self.cfg, "srt_audio", "ac3")).lower() != "ac3":
+            return [], ["-map", "0:a:0?", "-c:a", "copy"]
+        info = self._audio_info(path)
+        if info is None:                     # no sound: silent 2.0, so the stream keeps its sound
+            return (["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"],
+                    ["-map", "1:a:0", "-c:a", "ac3", "-b:a", "192k", "-shortest"])
+        codec, ch = info
+        if codec == "ac3":
+            return [], ["-map", "0:a:0", "-c:a", "copy"]
+        if ch > 2:
+            return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "6", "-b:a", "448k"]
+        return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "2", "-b:a", "256k"]
 
     def _still_encode_args(self, path, seconds):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
@@ -564,7 +624,8 @@ class SrtPlayer:
                  "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
                         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                  "-pix_fmt", "yuv420p"] + enc
-                + ["-c:a", "aac", "-b:a", "96k"])
+                + (["-c:a", "ac3", "-b:a", "192k"] if self._house_audio() == "ac3"
+                   else ["-c:a", "aac", "-b:a", "96k"]))
 
     def _encode_still(self, path):
         out = self._still_cache(path)
@@ -610,7 +671,9 @@ class SrtPlayer:
                                 "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={fps}",
                                 "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2",
                                 "-pix_fmt", "yuv420p"] + enc
-                               + ["-c:a", "aac", "-b:a", "96k", "-f", "mpegts", str(tmp)],
+                               + (["-c:a", "ac3", "-b:a", "192k"] if self._house_audio() == "ac3"
+                                  else ["-c:a", "aac", "-b:a", "96k"])
+                               + ["-f", "mpegts", str(tmp)],
                                capture_output=True)
             if r.returncode != 0 or not tmp.is_file():
                 tmp.unlink(missing_ok=True)
@@ -627,6 +690,12 @@ class SrtPlayer:
 
     def _encode_stills(self):
         self._filler()
+        try:
+            for p in sorted(Path(self.cfg.media_dir).iterdir()):
+                if p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".mkv", ".m4v", ".ts"):
+                    self._audio_info(p)
+        except OSError:
+            pass
         try:
             pics = [p for p in Path(self.cfg.media_dir).iterdir()
                     if p.is_file() and not p.name.startswith(".")
