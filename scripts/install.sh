@@ -25,7 +25,7 @@ echo "  repo:  $REPO"
 
 # --- the things the deck needs ---------------------------------------------
 missing=()
-for cmd in mpv ffprobe python3 git srt-live-transmit; do
+for cmd in mpv ffprobe python3 git; do
   command -v "$cmd" >/dev/null || missing+=("$cmd")
 done
 python3 -c "import yaml" 2>/dev/null || missing+=("python3-yaml")
@@ -35,7 +35,7 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo
   echo "Missing: ${missing[*]}"
   echo "Install them with:"
-  echo "  sudo apt install -y git mpv ffmpeg srt-tools python3-yaml python3-fastapi python3-uvicorn python3-numpy python3-pil libdrm-tests"
+  echo "  sudo apt install -y git mpv ffmpeg python3-yaml python3-fastapi python3-uvicorn python3-numpy python3-pil libdrm-tests"
   exit 1
 fi
 

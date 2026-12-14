@@ -4,7 +4,6 @@ Clip IDs are 1-based and follow filename order, so prefix files with numbers
 (01_testcard.png, 02_ident.mp4 ...) to control the running order.
 """
 import asyncio
-import shutil
 import json
 import logging
 
@@ -129,16 +128,9 @@ class Library:
                      c.id, c.name, c.kind, c.codec, c.duration, c.behaviour)
 
 
-# Background work (probing a clip, after an upload or a scan) at idle
-# priority for the CPU and the card, so the clip on air is never kept
-# waiting by it (glitches on RF during an upload, GB3JT, 13 Dec 2026).
-GENTLE = ((["nice", "-n", "19"] if shutil.which("nice") else [])
-          + (["ionice", "-c", "3"] if shutil.which("ionice") else []))
-
-
 async def _probe(path: Path):
     proc = await asyncio.create_subprocess_exec(
-        *GENTLE, "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=codec_name:format=duration",
         "-of", "json", str(path),
         stdin=asyncio.subprocess.DEVNULL,

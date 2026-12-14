@@ -43,7 +43,6 @@ report_health: true       # add "player: ok|stalled|restarting" to transport inf
 http_port: 8080
 api_token: ""             # set a token to require X-Lynx-Token on reboot/rescan
 max_upload_mb: 8192       # largest file the upload endpoint will accept
-upload_rate_mb: 3         # MB/s ceiling on uploads while a video is on air; none for a still or stopped; 0: never
 
 # The deck's default slide (name or number). It is played at boot, returned to
 # when the running order finishes, and fallen back to if a clip goes missing.
@@ -75,14 +74,3 @@ repo_dir: ""
 # Day-to-day settings (default clip, behaviour, still duration, volume) are
 # edited in the web UI and saved here, then applied over this file at startup.
 state_file: "config/state.json"
-
-# Output: hdmi (the default: mpv on the Pi's HDMI, the DOG and station clock
-# drawn here) or srt: each clip sent as it is stored (4K, 5.1 and all) over
-# one SRT connection to a Lynx-Tx SRT input, which draws the DOG and clock
-# from the cues the Deck sends with it. Stills are encoded at srt_size.
-# output: srt
-# srt_uri: srt://lynx-tx.local:9101       # the Tx, and its input's port (a Listener)
-# srt_latency: 500                        # ms
-# srt_passphrase: ""
-# srt_size: 1920x1080                     # for stills
-# srt_fps: 25

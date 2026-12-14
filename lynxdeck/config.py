@@ -51,22 +51,9 @@ class Config:
     max_restarts: int = 3           # then fall back to the default slide
     report_health: bool = True      # add a "player" field to transport info
 
-    # output: hdmi (mpv on the Pi's HDMI, the DOG and clock drawn here) or
-    # srt (srt_player.py: a clean picture to a Lynx-Tx SRT input, with the
-    # DOG and clock sent as cues for the Tx to draw)
-    output: str = "hdmi"
-    srt_uri: str = ""                    # the Tx's input, such as srt://lynx-tx.local:9101
-    srt_latency: int = 500               # ms
-    srt_passphrase: str = ""
-    srt_bitrate_k: int = 6000            # H.264, kb/s
-    srt_size: str = "1920x1080"          # the Pi 4's encoder stops at 1080p
-    srt_fps: int = 25
-    srt_maxbw_mbps: int = 100            # SRT send ceiling; stops keyframes being paced out
-
     hyperdeck_port: int = 9993
     http_port: int = 8080
     max_upload_mb: int = 8192      # refuse anything larger
-    upload_rate_mb: float = 3      # MB/s ceiling while a video is on air (none for a still or stopped); 0: never
     state_file: str = "config/state.json"
     repo_dir: str = ""             # blank = the directory this package lives in
     api_token: str = ""            # blank = no auth (keep it on a trusted VLAN)
