@@ -86,8 +86,8 @@ class State:
                 raise ValueError("clockClip must be between 1 and 99")
             if key == "srtAudio":
                 typed = typed.strip().lower()
-                if typed not in ("stereo", "5.1", "copy"):
-                    raise ValueError("srtAudio must be stereo, 5.1 or copy")
+                if typed not in ("auto", "stereo", "5.1", "copy"):
+                    raise ValueError("srtAudio must be auto, stereo, 5.1 or copy")
             if key == "srtUri":
                 typed = typed.strip()
                 import re

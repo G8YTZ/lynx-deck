@@ -427,9 +427,13 @@ class SrtPlayer:
 
     def status(self):
         """For the web page: where it sends, the link, what is on air."""
+        setting = str(getattr(self.cfg, "srt_audio", "auto")).lower()
+        t = getattr(self, "tx_sound", None)
         return {"uri": self.cfg.srt_uri, "connected": self.connected,
                 "since": self.link_since, "onAir": self.on_air,
-                "codec": self._fmt(), "size": self.cfg.srt_size}
+                "codec": self._fmt(), "size": self.cfg.srt_size,
+                "sound": {"setting": setting, "house": self._house_mode(),
+                          "txReached": t is not None, "txLive": t["live"] if t else None}}
 
     async def relink(self):
         """A new address: a fresh relay to it, the clip on air carrying on."""
@@ -522,7 +526,12 @@ class SrtPlayer:
                                capture_output=True, text=True).stdout
             self._no_burst = (["-readrate_initial_burst", "0"]
                               if "readrate_initial_burst" in h else [])
-        log.info("SRT output to %s (pass-through; stills %s)", self.cfg.srt_uri, self._still_encoder)
+        if str(getattr(self.cfg, "srt_audio", "auto")).lower() == "auto":
+            self.tx_sound, self.tx_sound_when = self._ask_tx(), time.time()
+            threading.Thread(target=self._follow_tx, daemon=True).start()
+        log.info("SRT output to %s (pass-through; stills %s; sound %s%s)", self.cfg.srt_uri,
+                 self._still_encoder, self._house_mode(),
+                 " following the Tx" if str(getattr(self.cfg, "srt_audio", "auto")).lower() == "auto" else "")
         threading.Thread(target=self._encode_stills, daemon=True).start()
 
     def _send_cue(self):
@@ -608,9 +617,56 @@ class SrtPlayer:
     # within AC-3 without a break. Only the sound is converted, and only
     # when it is not AC-3 already; the pictures are never touched.
 
+    # ----- following the Tx's own sound setting --------------------------------
+    # One setting, on the Tx (G8YTZ, 14 Dec 2026): with srt_audio auto the
+    # Deck reads the Lynx-Tx's encoder.audio_format from its status page
+    # (no login) at start and every 30 s, and sends its house sound to match:
+    # a stereo Tx gets AAC stereo, a 5.1 Tx AC-3. Unreachable: stereo.
+
+    def _tx_api(self):
+        u = str(getattr(self.cfg, "srt_tx_api", "") or "")
+        if u:
+            return u.rstrip("/")
+        from urllib.parse import urlparse
+        host = urlparse(self.cfg.srt_uri).hostname or ""
+        return f"http://{host}:8080" if host else ""
+
+    def _ask_tx(self):
+        """The Tx's sound setting and what it sends now, or None."""
+        import urllib.request
+        url = self._tx_api()
+        if not url:
+            return None
+        try:
+            with urllib.request.urlopen(url + "/api/status", timeout=3) as r:
+                st = json.loads(r.read().decode())
+            enc = (st.get("config") or {}).get("encoder") or {}
+            fmt = "5.1" if enc.get("audio_format") == "5.1" else "stereo"
+            live = ((st.get("switcher") or {}).get("sound")
+                    or ("AC-3 5.1" if fmt == "5.1" else "AAC stereo"))
+            return {"format": fmt, "live": live, "sound_on": enc.get("audio", True)}
+        except Exception:
+            return None
+
+    def _follow_tx(self):
+        while True:
+            got = self._ask_tx()
+            before = self._house_mode()
+            self.tx_sound = got
+            self.tx_sound_when = time.time()
+            if str(getattr(self.cfg, "srt_audio", "auto")).lower() == "auto" \
+                    and self._house_mode() != before and self._loop:
+                log.info("The Tx's sound is now %s: following it",
+                         got["format"] if got else "unknown (stereo)")
+                asyncio.run_coroutine_threadsafe(self.apply_audio(), self._loop)
+            time.sleep(30)
+
     def _house_mode(self):
-        """stereo (AAC, the default), surround (AC-3) or copy."""
-        a = str(getattr(self.cfg, "srt_audio", "stereo")).lower().replace(" ", "")
+        """stereo (AAC), surround (AC-3) or copy; auto follows the Tx."""
+        a = str(getattr(self.cfg, "srt_audio", "auto")).lower().replace(" ", "")
+        if a == "auto":
+            t = getattr(self, "tx_sound", None)
+            a = t["format"] if t else "stereo"
         if a in ("5.1", "51", "surround", "ac3", "ac-3"):
             return "surround"
         return "copy" if a == "copy" else "stereo"

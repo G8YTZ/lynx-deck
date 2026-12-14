@@ -141,6 +141,7 @@ PAGE = r"""<!doctype html>
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
       <tr id="r-set-srtaudio" style="display:none"><th>Sound to the Tx</th><td>
         <select id="set-srtAudio">
+          <option value="auto">Follow the Tx (automatic)</option>
           <option value="stereo">Stereo (AAC)</option>
           <option value="5.1">5.1 surround (AC-3)</option>
           <option value="copy">As stored (the stream changes format between AAC and AC-3 clips)</option>
@@ -351,8 +352,15 @@ async function loadStatus() {
       const link = x.connected ? `<span class="ok">up</span>${age ? ' for' + age : ''}`
                                : `<span class="warn">down${age ? ' for' + age : ''}: redialling</span>`;
       const air = {clip: 'the clip', black: 'black (nothing playing)', nothing: 'nothing (between clips)'}[x.onAir] || x.onAir;
+      const snd = x.sound || {};
+      const name = {stereo: 'AAC stereo', surround: 'AC-3 (2.0 / 5.1)', copy: 'as stored'}[snd.house] || snd.house;
+      const from = snd.setting === 'auto'
+        ? (snd.txReached ? ' \u00b7 follows the Tx' : ' \u00b7 <span class="warn">Tx not reached: stereo</span>')
+        : ' \u00b7 set here';
+      const badge = `<span class="pill ok" title="The sound the Deck sends">${name}</span>${from}` +
+        (snd.txLive ? ` <span class="muted">(Tx sending ${snd.txLive})</span>` : '');
       document.getElementById('s-srt').innerHTML =
-        `${x.uri} \u00b7 link ${link} \u00b7 sending ${air}` +
+        `${x.uri} \u00b7 link ${link} \u00b7 sending ${air}<br>Sound: ${badge}` +
         ` <span class="muted">\u00b7 stills and black ${String(x.codec).toUpperCase()} ${x.size}</span>`;
       document.getElementById('r-srt').style.display = '';
       out = 'SRT (no HDMI picture)';
@@ -411,9 +419,10 @@ async function loadSettings() {
   document.getElementById('set-clockSecond').value = s.clockSecond;
   document.getElementById('set-srtUri').value = s.srtUri || '';
   document.getElementById('r-set-srt').style.display = s.srtUri ? '' : 'none';
-  const au = String(s.srtAudio || 'stereo').toLowerCase();
+  const au = String(s.srtAudio || 'auto').toLowerCase();
   document.getElementById('set-srtAudio').value =
-    ['5.1', 'surround', 'ac3', 'ac-3'].includes(au) ? '5.1' : (au === 'copy' ? 'copy' : 'stereo');
+    ['5.1', 'surround', 'ac3', 'ac-3'].includes(au) ? '5.1'
+      : (['copy', 'stereo', 'auto'].includes(au) ? au : 'auto');
   document.getElementById('r-set-srtaudio').style.display = s.srtUri ? '' : 'none';
 }
 

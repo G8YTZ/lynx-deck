@@ -87,8 +87,10 @@ state_file: "config/state.json"
 # srt_size: 3840x2160                     # stills and the black between clips:
 # srt_codec: hevc                         #   make them the clips' format (hevc or h264),
 #                                         #   so a cut to one never changes the stream
-# srt_audio: stereo                       # house sound, so the stream's sound never
+# srt_audio: auto                         # house sound, so the stream's sound never
 #                                         #   changes format between clips:
+#                                         #   auto: follow the Lynx-Tx's own setting (read
+#                                         #     from http://<srt host>:8080, or srt_tx_api);
 #                                         #   stereo: AAC stereo (the usual: AAC stereo
 #                                         #     clips untouched, 5.1 folded down once);
 #                                         #   5.1: AC-3 (AC-3 clips untouched, stereo
