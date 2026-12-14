@@ -136,7 +136,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
             if mode == "stereo":
                 sound = "AAC"
             elif mode == "surround":
-                sound = "AC3 5.1" if clip.ach > 2 else "AC3"
+                # always which: stereo goes out as AC-3 2.0, surround as 5.1
+                sound = "AC3 5.1" if clip.ach > 2 else "AC3 2.0"
         return {"video": video, "sound": sound}
 
     @app.get("/system/network")
