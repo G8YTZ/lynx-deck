@@ -228,8 +228,10 @@ class Mpv:
         except PlayerError as exc:
             log.warning("Could not set the clock: %s", exc)
 
-    async def load(self, path, still=False, repeat=False, play=False, timeout=None):
-        """Swap to this clip. The planes are never released, so no HDMI reset."""
+    async def load(self, path, still=False, repeat=False, play=False, timeout=None,
+                   trim=None):
+        """Swap to this clip. The planes are never released, so no HDMI reset.
+        trim: (in, out) seconds; positions are then reported from the in."""
         timeout = timeout if timeout is not None else self.cfg.load_timeout
         if self.proc is None or self.proc.returncode is not None:
             await self.start()
@@ -240,6 +242,10 @@ class Mpv:
             await self.command("script-message", "lynxclock-black")
         await self.set("pause", True)
         await self.set("loop-file", "inf" if repeat else "no")
+        t_in, t_out = trim if (trim and not still) else (0.0, 0.0)
+        self.trim_in = t_in
+        await self.set("start", f"{t_in:.3f}" if t_in else "none")
+        await self.set("end", f"{t_out:.3f}" if t_out else "none")
         await self.command("loadfile", str(path), "replace")
         try:
             await asyncio.wait_for(self.file_loaded.wait(), timeout)
@@ -286,11 +292,12 @@ class Mpv:
         self.paused = True
 
     async def seek(self, seconds):
-        await self.command("seek", float(seconds), "absolute")
+        await self.command("seek", float(seconds) + getattr(self, "trim_in", 0.0), "absolute")
 
     async def get_time(self):
         pos = await self.get("time-pos")
-        return float(pos) if isinstance(pos, (int, float)) else 0.0
+        pos = float(pos) if isinstance(pos, (int, float)) else 0.0
+        return max(0.0, pos - getattr(self, "trim_in", 0.0))
 
     async def at_end(self):
         if self.is_still:

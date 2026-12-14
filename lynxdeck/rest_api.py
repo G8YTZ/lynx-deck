@@ -49,6 +49,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
         return {"clipIndex": c.id, "name": c.name, "kind": c.kind,
                 "codec": c.codec, "durationSeconds": round(c.duration, 3),
                 "duration": engine.timecode(c.duration), "behaviour": c.behaviour,
+                "trimIn": c.trim_in, "trimOut": c.trim_out,
                 "dog": c.dog}
 
     # ----- pages -----
@@ -464,7 +465,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
             raise HTTPException(404, "no such file")
         try:
             engine.library.set_behaviour(path.name, body.get("behaviour"),
-                                         body.get("duration"), body.get("dog"))
+                                         body.get("duration"), body.get("dog"),
+                                         body.get("in"), body.get("out"))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         await engine.library.scan()

@@ -84,7 +84,8 @@ PAGE = r"""<!doctype html>
       <button class="ghost" onclick="rescan()">Rescan</button>
     </div>
     <table><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Duration</th>
-      <th>At end</th><th title="Draw the DOG over this clip">DOG</th><th></th></tr></thead>
+      <th>At end</th><th title="Draw the DOG over this clip">DOG</th>
+      <th title="Trim, as an editor: where the clip starts and ends, in seconds. Out 0 = its own end.">In / Out</th><th></th></tr></thead>
     <tbody id="clips"></tbody></table>
   </div>
 
@@ -231,6 +232,13 @@ async function toggle(key) {
             {loop: state.loop, singleClip: state.singleClip});
   refresh();
 }
+async function setTrim(name, t) {
+  try {
+    await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', t);
+  } catch (e) { alert('Trim: ' + e.message); }
+  loadClips();
+}
+
 async function setBehaviour(name, behaviour) {
   await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', {behaviour});
   loadClips();
@@ -529,6 +537,14 @@ async function loadClips() {
                 title="Untick for clips that carry their own ident, such as test cards"
                 onchange="setDog('${c.name}', this.checked)">
        </td>
+       <td onclick="event.stopPropagation()" style="white-space:nowrap">${c.kind === 'video'
+         ? `<input type="number" min="0" step="0.04" value="${c.trimIn || 0}" style="width:5.5em"
+                   title="In: seconds into the file (starts at the keyframe at or before it)"
+                   onchange="setTrim('${c.name}', {in: Number(this.value)})">
+            <input type="number" min="0" step="0.04" value="${c.trimOut || 0}" style="width:5.5em"
+                   title="Out: seconds into the file; 0 = its own end"
+                   onchange="setTrim('${c.name}', {out: Number(this.value)})">`
+         : ''}</td>
        <td class="del" onclick="event.stopPropagation(); del('${c.name}')">&times;</td>
      </tr>`).join('');
 }

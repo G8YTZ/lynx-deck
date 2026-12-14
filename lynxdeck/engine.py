@@ -223,7 +223,8 @@ class Engine:
         if not self._dog_wanted(clip):
             await self._apply_dog(None)    # off before the cut, never over it
         await self.player.load(clip.path, still=clip.kind == "still",
-                               repeat=self._repeat_wanted(clip), play=play)
+                               repeat=self._repeat_wanted(clip), play=play,
+                               trim=(clip.trim_in, clip.trim_out))
         await self._apply_dog(clip)
         # a clip needs a moment to start reporting; don't call that a stall
         self._grace_until = time.monotonic() + self.cfg.start_grace

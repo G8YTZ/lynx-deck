@@ -36,6 +36,8 @@ class Clip:
     codec: str
     behaviour: str = "auto"
     dog: bool = True   # draw the DOG over this clip (when one is uploaded)
+    trim_in: float = 0.0    # seconds: where the clip starts (an editor's in-point)
+    trim_out: float = 0.0   # seconds: where it ends; 0 = its own end
 
 
 class Library:
@@ -65,8 +67,10 @@ class Library:
             yaml.safe_dump(attrs, f, sort_keys=True)
         tmp.replace(self._attr_path())
 
-    def set_behaviour(self, name, behaviour=None, duration=None, dog=None):
-        """Update one clip's behaviour, still duration and/or DOG tick."""
+    def set_behaviour(self, name, behaviour=None, duration=None, dog=None,
+                      trim_in=None, trim_out=None):
+        """Update one clip's behaviour, still duration, DOG tick and/or trim
+        (in and out points in seconds; 0 clears)."""
         attrs = self.load_attrs()
         entry = dict(attrs.get(name) or {})
         if behaviour is not None:
@@ -77,6 +81,18 @@ class Library:
             entry["duration"] = float(duration)
         if dog is not None:
             entry["dog"] = bool(dog)
+        for key, value in (("in", trim_in), ("out", trim_out)):
+            if value is None:
+                continue
+            value = float(value)
+            if value < 0:
+                raise ValueError(f"{key} must be 0 or more seconds")
+            if value:
+                entry[key] = round(value, 3)
+            else:
+                entry.pop(key, None)
+        if entry.get("out") and entry.get("out") <= entry.get("in", 0):
+            raise ValueError("the out point must be after the in point")
         attrs[name] = entry
         self.save_attrs(attrs)
 
@@ -120,8 +136,15 @@ class Library:
             # unidentified - except the station clock, whose face carries
             # the call sign itself.
             dog = bool(entry.get("dog", not p.stem.lower().endswith("clock")))
+            t_in = t_out = 0.0
+            if kind == "video":
+                t_in = min(float(entry.get("in", 0) or 0), max(0.0, duration - 0.5))
+                t_out = float(entry.get("out", 0) or 0)
+                if t_out <= t_in or t_out >= duration:
+                    t_out = 0.0
+                duration = (t_out or duration) - t_in
             clips.append(Clip(len(clips) + 1, p.name.replace(" ", "_"), p, kind,
-                              duration, probe["codec"], behaviour, dog))
+                              duration, probe["codec"], behaviour, dog, t_in, t_out))
         self.clips = clips
         log.info("Library: %d clips", len(clips))
         for c in clips:

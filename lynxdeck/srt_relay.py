@@ -54,6 +54,7 @@ class Relay:
         self.cut_at_pat = False               # going to it: wait for its PAT
         self.sw = threading.Lock()            # who is on air
         self.late = [0, 0.0]                  # runs sent over a frame late, worst
+        self.jumps = 0                        # timestamp jumps the gate stepped over
         self.gen = 0
         self.up = None
         self.alive = True
@@ -100,10 +101,10 @@ class Relay:
             time.sleep(1)
             self.send_cue()
             n += 1
-            if n % 30 == 0 and self.late[0]:
+            if n % 30 == 0 and (self.late[0] or self.jumps):
                 count, worst = self.late
-                self.late = [0, 0.0]
-                self.event(ev="late", count=count, worst_ms=round(worst * 1000))
+                self.late, jumps, self.jumps = [0, 0.0], self.jumps, 0
+                self.event(ev="late", count=count, worst_ms=round(worst * 1000), jumps=jumps)
 
     # ----- a clip ------------------------------------------------------------------
     IDLE_S = 0.5            # nothing on air this long: the filler starts
@@ -218,8 +219,14 @@ class Relay:
                         gate = (mark, now)
                     d = (mark - gate[0]) % WRAP
                     due = gate[1] + (d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000))
-                    if due - now > 2.0:
-                        gate, due = (mark, now), now       # a jump (resumed): start again
+                    if due - now > 0.6:
+                        # Never hold the stream: ffmpeg runs at most ~0.4 s
+                        # ahead, so a longer wait is a jump in the clip's
+                        # own timestamps (or a resume): start the clock
+                        # again here. Held up to 2 s, a jump stopped the
+                        # stream dead (GB3JT, 14 Dec 2026).
+                        self.jumps += 1
+                        gate, due = (mark, now), now
                     if due > now:
                         time.sleep(due - now)
                     elif now - due > 0.04:                 # over a frame late

@@ -425,9 +425,10 @@ class SrtPlayer:
                 continue
             kind = ev.get("ev")
             if kind == "late":
-                log.warning("SRT output: %d runs of packets late in 30 s, worst %d ms "
-                            "(the clip reaching the Deck late: storage or CPU)",
-                            ev["count"], ev["worst_ms"])
+                log.warning("SRT output in 30 s: %d runs of packets late, worst %d ms "
+                            "(the clip reaching the Deck late: storage or CPU); "
+                            "%d jumps in the clip's timestamps stepped over",
+                            ev["count"], ev["worst_ms"], ev.get("jumps", 0))
             elif kind == "onair":
                 self.on_air = ev.get("what", "nothing")
             elif kind == "link":
@@ -505,8 +506,14 @@ class SrtPlayer:
             return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
                     + self._still_encode_args(path, None) + common)
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
-        if start > 0.5:
-            args += ["-ss", f"{start:.2f}"]
+        # the clip's trim, an editor's in and out points, as input options:
+        # copied from the keyframe at or before the in, to the out
+        t_in, t_out = getattr(self, "trim", (0.0, 0.0))
+        start += t_in
+        if start > 0.04:
+            args += ["-ss", f"{start:.3f}"]
+        if t_out and t_out > start:
+            args += ["-to", f"{t_out:.3f}"]
         return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                        "-dn", "-sn"] + common
 
@@ -649,7 +656,9 @@ class SrtPlayer:
                 self.ff_pid = None
         return False
 
-    async def load(self, path, still=False, repeat=False, play=False, timeout=None):
+    async def load(self, path, still=False, repeat=False, play=False, timeout=None,
+                   trim=None):
+        self.trim = trim if (trim and not still) else (0.0, 0.0)
         if self.relay is None:
             await self.start()
         if not Path(path).is_file():
