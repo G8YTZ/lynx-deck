@@ -142,7 +142,9 @@ class Rewriter:
         c0, w0 = self.clock0
         clock = (c0 + int((now - w0) * 90000)) % WRAP
         last = self.last_sent if self.last_sent is not None else self.out_pcr
-        after = (last + 1800) % WRAP                          # a frame at 50p
+        # clear of the last source's pictures: the last mark sent is a PCR,
+        # and pictures sent with it can be due a frame or two after it
+        after = (last + 9000) % WRAP                          # 0.1 s
         return after if (after - clock) % WRAP < WRAP // 2 else clock
 
     def _shift(self, t, is_pcr):

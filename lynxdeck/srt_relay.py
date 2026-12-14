@@ -133,6 +133,75 @@ class Relay:
         self.event(ev="onair", what="black")
         threading.Thread(target=self.pump, args=(fill, None), daemon=True).start()
 
+    # ----- black at a cut, from memory -----------------------------------------
+    # At a cut the old clip's last pictures are already at the receiver and
+    # the next clip's ffmpeg takes a moment to start: the receiver's decoder
+    # ran dry and stopped, then showed a few more frames when the next data
+    # pushed them out (GB3JT, 14 Dec 2026). Now black in the clips' own
+    # format (the filler, remuxed once into memory) follows the old clip's
+    # end-of-stream at once, with no ffmpeg to start: the old clip ends,
+    # black, then the next clip from its first keyframe. Nothing re-encoded.
+    BLACK = object()                          # on_air while the black plays
+
+    def load_black(self, args):
+        """The filler's file, remuxed as the clips are, into memory."""
+        try:
+            src = args[args.index("-i") + 1]
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", src,
+                                "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+                                "-f", "mpegts", "-mpegts_flags", "+resend_headers",
+                                "-muxdelay", "0.3", "-pcr_period", "20", "-pat_period", "0.2",
+                                "pipe:1"], capture_output=True, timeout=30)
+            data = r.stdout[: len(r.stdout) // TS * TS]
+            self.black_ts = data if data else None
+        except (ValueError, IndexError, OSError, subprocess.TimeoutExpired):
+            self.black_ts = None
+
+    def cut_to_black(self):
+        with self.sw:
+            if not getattr(self, "black_ts", None):
+                return False
+            self.on_air, self.cut_at_pat = self.BLACK, False
+        self.event(ev="onair", what="black")
+        threading.Thread(target=self._black, daemon=True).start()
+        return True
+
+    def _black(self):
+        gate, data = None, self.black_ts
+        while self.alive and self.on_air is self.BLACK:
+            with self.sw:
+                if self.on_air is not self.BLACK:
+                    break
+                self.rw.new_clip()            # each pass placed after the last
+                runs, run, mark = [], [], None
+                for j in range(0, len(data), TS):
+                    pkt = self.rw.packet(data[j:j + TS])
+                    if self.rw.mark is not None and run:
+                        runs.append((mark, b"".join(run)))
+                        run = []
+                    if self.rw.mark is not None:
+                        mark = self.rw.mark
+                    elif not run:
+                        mark = None
+                    run.append(pkt)
+                if run:
+                    runs.append((mark, b"".join(run)))
+            gate = None                       # a new pass: its own clock from here
+            for mark, chunk in runs:
+                if mark is not None:
+                    now = time.monotonic()
+                    if gate is None:
+                        gate = (mark, now)
+                    d = (mark - gate[0]) % WRAP
+                    due = gate[1] + (d / 90000 if d < WRAP // 2 else 0.0)
+                    if due > now:
+                        time.sleep(min(due - now, 0.6))
+                if self.on_air is not self.BLACK:
+                    return
+                self.send(chunk, self.BLACK)
+                if mark is not None:
+                    self.rw.last_sent = mark
+
     def end_filler(self):
         fill, self.fill = self.fill, None
         if fill is not None and fill.poll() is None:
@@ -149,8 +218,11 @@ class Relay:
     def stop(self):
         ff, self.ff = self.ff, None
         if ff is not None and self.on_air is ff:
+            cut = ff.poll() is None           # still sending: a cut, not its end
             self.to_filler()
             self.end_clip()
+            if cut:
+                self.cut_to_black()
         if ff and ff.poll() is None:
             try:
                 ff.send_signal(signal.SIGCONT)
@@ -269,6 +341,8 @@ class Relay:
             elif op == "filler":
                 if cmd["args"] != self.fill_args:
                     self.fill_args = cmd["args"]
+                    threading.Thread(target=self.load_black, args=(cmd["args"],),
+                                     daemon=True).start()
                     # At the Deck's start a clip usually resumes (a seek
                     # into a long file takes a moment): black first made
                     # the far end time the clip by the black's
