@@ -95,6 +95,7 @@ class Relay:
 
     # ----- a clip ------------------------------------------------------------------
     IDLE_S = 0.5            # nothing on air this long: the filler starts
+    START_S = 3.0           # at the Deck's start, give a resumed clip time
 
     def to_filler(self):
         """The clip on air has gone. If another follows at once (a change,
@@ -198,7 +199,13 @@ class Relay:
             elif op == "filler":
                 if cmd["args"] != self.fill_args:
                     self.fill_args = cmd["args"]
-                    self.start_filler()       # if nothing is on air
+                    # At the Deck's start a clip usually resumes (a seek
+                    # into a long file takes a moment): black first made
+                    # the far end time the clip by the black's
+                    # (judder on Lynx Rx, GB3JT, 14 Dec 2026).
+                    t = threading.Timer(self.START_S, self.start_filler)
+                    t.daemon = True
+                    t.start()
             elif op == "cue":
                 self.cue = cmd["cue"]
                 self.send_cue()
