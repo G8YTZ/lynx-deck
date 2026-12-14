@@ -111,8 +111,11 @@ class Rewriter:
         self.cc = {}                  # pid -> last counter sent
         self.offset = 0               # added to this source's PCR, PTS and DTS
         self.pending = False          # a new source: set offset at its first stamp
-        self.out_pcr = None           # last PCR base sent, and when (monotonic)
+        self.out_pcr = None           # last PCR base out of here, and when (monotonic)
         self.out_wall = 0.0
+        self.clock = None             # the pacer's "PCR going out now", if paced
+        self.lead_90k = 27000         # a new stream starts this far ahead of it
+        self.pkt_pcr = None           # the PCR in the packet just rewritten, if any
 
     def new_clip(self):
         """The next packets come from another source (a clip, the filler)."""
@@ -121,8 +124,19 @@ class Rewriter:
 
     # ----- time ----------------------------------------------------------------
     def _expected(self):
-        """Where the stream's clock is now: the last PCR sent, run on."""
-        return (self.out_pcr + int((time.monotonic() - self.out_wall) * 90000)) % WRAP
+        """Where the next source's first PCR goes. Paced (the relay): just
+        after the last PCR queued, so a clip that ends naturally runs
+        straight into the next; but never before the pacer's clock plus a
+        lead (after a cut, or a pause). Unpaced: the last PCR run on."""
+        if self.clock is None:
+            return (self.out_pcr + int((time.monotonic() - self.out_wall) * 90000)) % WRAP
+        base = (self.out_pcr + 3600) % WRAP                # one frame on
+        now = self.clock()
+        if now is not None:
+            soonest = (now + self.lead_90k) % WRAP
+            if (soonest - base) % WRAP < WRAP // 2:         # soonest is later
+                base = soonest
+        return base
 
     def _shift(self, t, is_pcr):
         if self.pending:
@@ -139,6 +153,7 @@ class Rewriter:
         base = (b[0] << 25) | (b[1] << 17) | (b[2] << 9) | (b[3] << 1) | (b[4] >> 7)
         base = self._shift(base, True)
         self.out_pcr, self.out_wall = base, time.monotonic()
+        self.pkt_pcr = base
         pkt[6] = (base >> 25) & 0xFF
         pkt[7] = (base >> 17) & 0xFF
         pkt[8] = (base >> 9) & 0xFF
@@ -175,6 +190,11 @@ class Rewriter:
                 self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
             else:
                 self._write_ts(pkt, off + 9, first)
+            # when it should leave: its decode time less the mux delay. A
+            # thin stream (a still, the black) carries a PCR only every
+            # second or two; every frame and sound packet carries this.
+            if self.pkt_pcr is None:
+                self.pkt_pcr = (first - MUXDELAY_90K) % WRAP
 
     # ----- packets -------------------------------------------------------------
     def _section(self, pkt):
@@ -187,6 +207,7 @@ class Rewriter:
         return off, ((pkt[off + 1] & 0x0F) << 8) | pkt[off + 2]
 
     def packet(self, data: bytes) -> bytes:
+        self.pkt_pcr = None
         pkt = bytearray(data)
         pid = ((pkt[1] & 0x1F) << 8) | pkt[2]
         # continuity counters run on across sources
@@ -373,7 +394,11 @@ class SrtPlayer:
             except ValueError:
                 continue
             kind = ev.get("ev")
-            if kind == "onair":
+            if kind == "held":
+                lo = ev["least_ms"]
+                log.info("SRT pacer: %d to %d ms held ahead over 30 s%s", lo, ev["most_ms"],
+                         "" if lo > 100 else ": RUNNING DRY (the clip cannot keep up)")
+            elif kind == "onair":
                 self.on_air = ev.get("what", "nothing")
             elif kind == "link":
                 self.connected = ev["up"]
@@ -429,13 +454,13 @@ class SrtPlayer:
     def _ffmpeg_args(self, path, still, start):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7",
+        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7", "-pcr_period", "20",
                   "-pat_period", "0.2", "pipe:1"]
         if still:
             cached = self._still_cache(path)
             if cached.is_file():
                 # Encoded once, ahead: copied on cue like any clip, looped.
-                return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                return (["ffmpeg", "-hide_banner", "-loglevel", "error"]
                         + ["-stream_loop", "-1", "-i", str(cached), "-map", "0:v:0", "-map", "0:a:0",
                            "-c", "copy"] + common)
             threading.Thread(target=self._encode_still, args=(Path(path),), daemon=True).start()
@@ -444,12 +469,12 @@ class SrtPlayer:
                 # HEVC cannot be encoded live on a Pi 4: the black (the
                 # clips' format) until this still is ready.
                 log.info("Still %s not encoded yet: black until it is", Path(path).name)
-                return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                return (["ffmpeg", "-hide_banner", "-loglevel", "error"]
                         + ["-stream_loop", "-1", "-i", str(black), "-map", "0:v:0",
                            "-map", "0:a:0", "-c", "copy"] + common)
-            return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+            return (["ffmpeg", "-hide_banner", "-loglevel", "error"]
                     + self._still_encode_args(path, None) + common)
-        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+        args = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
         if start > 0.5:
             args += ["-ss", f"{start:.2f}"]
         return args + ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
@@ -551,10 +576,10 @@ class SrtPlayer:
                             .splitlines()[-1:] or "failed")
                 return
             tmp.rename(out)
-        self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+        self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error"]
                              + ["-stream_loop", "-1", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0",
                                 "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
-                                "-muxdelay", "0.7", "-pat_period", "0.2", "pipe:1"])
+                                "-muxdelay", "0.7", "-pcr_period", "20", "-pat_period", "0.2", "pipe:1"])
         self._tell(op="filler", args=self._filler_args)
         log.info("SRT filler ready: black between clips")
 

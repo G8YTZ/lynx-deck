@@ -28,7 +28,21 @@ playlist) and goes as the next clip's first packet arrives. Not beside
 the clips: a second ffmpeg running all the time made the clips judder
 (GB3JT, 14 Dec 2026). Each cut is made at a PAT, which ffmpeg writes
 before every keyframe. The stream never goes quiet for long.
+
+THE PACER (G8YTZ, 14 Dec 2026: "make the video 100% smooth"): ffmpeg's -re
+sent the stream in lumps, 200 to 550 ms off its own clock and drifting
+(measured here), and every receiver had to smooth that out, some better
+than others. Now ffmpeg runs free, the relay holds about a second of
+stream (HOLD_S), and each packet leaves when its PCR says, against one
+steady clock, as a broadcaster's TS regulator does. A clip that ends of
+itself runs straight into the next with no gap: the next ffmpeg starts
+while the second in hand is still going out. A cut or a stop drops what
+is held, so it happens at once. Cues go through the same queue, so they
+stay with their pictures.
 """
+import collections
+import shutil
+import socket
 import json
 import signal
 import subprocess
@@ -36,7 +50,10 @@ import sys
 import threading
 import time
 
-from .srt_player import TS, Rewriter
+from .srt_player import TS, WRAP, Rewriter
+
+HOLD_S = 1.0            # stream held ahead of the clock
+LEAD_S = 0.2            # a new stream starts this far ahead of the clock
 
 
 class Relay:
@@ -47,6 +64,9 @@ class Relay:
         self.lock = threading.Lock()          # the connection
         self.out_lock = threading.Lock()      # stdout
         self.slt = None
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        self.udp_port = None
         self.ff = None
         self.fill = None                      # the filler's ffmpeg
         self.fill_args = None
@@ -56,6 +76,14 @@ class Relay:
         self.gen = 0
         self.up = None
         self.alive = True
+        # the pacer
+        self.q = collections.deque()          # (pcr or None, packets)
+        self.qc = threading.Condition()
+        self.q_pcr = None                     # last PCR queued
+        self.anchor = None                    # (pcr, monotonic): the clock
+        self.rw.clock = self.now_pcr
+        self.rw.lead_90k = int(LEAD_S * 90000)
+        self.held = [None, None]              # least and most held over 30 s
 
     # ----- to the Deck ---------------------------------------------------------
     def event(self, **ev):
@@ -67,32 +95,132 @@ class Relay:
                 self.alive = False
 
     # ----- the connection, for good ----------------------------------------------
+    # srt-live-transmit reads a pipe in buffer-fulls, and sent a thin
+    # stream (a still, the black, a quiet clip) in lumps of up to 1.6 s
+    # (measured, 14 Dec 2026). Fed UDP datagrams, it sends each as it
+    # comes, so the pacing reaches the Tx intact.
     def _start_slt(self):
-        self.slt = subprocess.Popen(
-            ["srt-live-transmit", "-q", "-a:yes", "-chunk:1316", "file://con", self.uri],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        self.udp_port = probe.getsockname()[1]
+        probe.close()
+        cmd = ["srt-live-transmit", "-a:yes", "-chunk:1316",
+               f"udp://127.0.0.1:{self.udp_port}", self.uri]
+        if shutil.which("stdbuf"):
+            cmd = ["stdbuf", "-oL", "-eL"] + cmd
+        self.slt = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1)
+        threading.Thread(target=self._watch_slt, args=(self.slt,), daemon=True).start()
+        time.sleep(0.1)                       # its UDP input open before we send
 
-    def send(self, data):
-        with self.lock:
-            try:
-                if self.slt is None or self.slt.poll() is not None:
-                    self._start_slt()
-                self.slt.stdin.write(data)
-                self.slt.stdin.flush()
-                up = True
-            except (BrokenPipeError, OSError):
-                self.slt, up = None, False
+    def _watch_slt(self, slt):
+        """The link, from what srt-live-transmit says."""
+        for line in slt.stdout:
+            low = line.lower()
+            if "disconnected" in low or "connection lost" in low:
+                self._link(False)
+            elif "connected" in low:
+                self._link(True)
+        self._link(False)
+
+    def _link(self, up):
         if up != self.up:
             self.up = up
             self.event(ev="link", up=up)
 
+    def send(self, data):
+        with self.lock:
+            if self.slt is None or self.slt.poll() is not None:
+                self._start_slt()
+            for i in range(0, len(data), 1316):
+                try:
+                    self.udp.sendto(data[i:i + 1316], ("127.0.0.1", self.udp_port))
+                except OSError:
+                    pass
+
     def send_cue(self):
-        self.send(self.rw.cue_packets(self.cue))
+        with self.sw:
+            data = self.rw.cue_packets(self.cue)
+        self.enqueue([(None, data)])
 
     def heartbeat(self):
+        n = 0
         while self.alive:
             time.sleep(1)
             self.send_cue()
+            n += 1
+            if n % 30 == 0 and self.held[0] is not None:
+                lo, hi = self.held
+                self.held = [None, None]
+                self.event(ev="held", least_ms=round(lo * 1000), most_ms=round(hi * 1000))
+
+    # ----- the pacer ------------------------------------------------------------
+    def now_pcr(self):
+        """The PCR going out now, by the pacer's clock (None before any)."""
+        if self.anchor is None:
+            return None
+        pcr0, t0 = self.anchor
+        return (pcr0 + int((time.monotonic() - t0) * 90000)) % WRAP
+
+    def ahead(self):
+        """Seconds of stream queued beyond the clock."""
+        now = self.now_pcr()
+        if now is None or self.q_pcr is None:
+            return 0.0
+        d = (self.q_pcr - now) % WRAP
+        return d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000)
+
+    def enqueue(self, segs):
+        with self.qc:
+            for pcr, data in segs:
+                self.q.append((pcr, data))
+                if pcr is not None:
+                    self.q_pcr = pcr
+            self.qc.notify_all()
+
+    def flush(self):
+        """A cut: what is held goes, and the next source starts soon."""
+        with self.qc:
+            self.q.clear()
+            self.q_pcr = None
+            self.qc.notify_all()
+        now = self.now_pcr()
+        if now is not None:
+            self.rw.out_pcr = now
+
+    def wait_room(self, ff):
+        """Hold the source back while a second is already queued."""
+        with self.qc:
+            while self.alive and ff is self.on_air and self.ahead() > HOLD_S:
+                self.qc.wait(0.05)
+
+    def pacer(self):
+        while self.alive:
+            with self.qc:
+                while self.alive and not self.q:
+                    self.qc.wait(0.5)
+                if not self.alive:
+                    return
+                pcr, data = self.q[0]
+                if pcr is not None:
+                    now = time.monotonic()
+                    if self.anchor is None:
+                        self.anchor = (pcr, now + LEAD_S)
+                    p0, t0 = self.anchor
+                    d = (pcr - p0) % WRAP
+                    due = t0 + (d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000))
+                    if due - now > HOLD_S + 2 or now - due > 1.0:
+                        # a jump (a pause, a restart): the clock starts again here
+                        self.anchor, due = (pcr, now), now
+                    if due > now:
+                        self.qc.wait(min(due - now, 0.05))
+                        continue
+                    a = self.ahead()
+                    lo, hi = self.held
+                    self.held = [a if lo is None else min(lo, a), a if hi is None else max(hi, a)]
+                self.q.popleft()
+                self.qc.notify_all()
+            self.send(data)
 
     # ----- a clip ------------------------------------------------------------------
     IDLE_S = 0.5            # nothing on air this long: the filler starts
@@ -128,7 +256,9 @@ class Relay:
 
     def stop(self):
         ff, self.ff = self.ff, None
-        if ff is not None:
+        if ff is not None and ff.poll() is None:
+            self.flush()                      # a cut: now, not after what is held
+        if ff is not None and self.on_air is ff:
             self.to_filler()
         if ff and ff.poll() is None:
             try:
@@ -151,6 +281,7 @@ class Relay:
         with its first packet (its PAT); the filler at its next PAT."""
         buf = b""
         while True:
+            self.wait_room(ff)
             chunk = ff.stdout.read1(TS * 64)
             if not chunk:
                 break
@@ -158,7 +289,10 @@ class Relay:
             n = len(buf) // TS * TS
             with self.sw:
                 if ff is self.ff and self.on_air is not ff:
+                    was_black = self.on_air is not None and self.on_air is self.fill
                     self.on_air, self.cut_at_pat = ff, True
+                    if was_black:
+                        self.flush()          # the clip now, not after the black held
                     self.rw.new_clip()
                     self.end_filler()
                     self.event(ev="onair", what="clip")
@@ -169,9 +303,21 @@ class Relay:
                             i += TS
                         if i < n:
                             self.cut_at_pat = False
-                    if i < n:
-                        self.send(b"".join(self.rw.packet(buf[j:j + TS])
-                                           for j in range(i, n, TS)))
+                    # into the pacer, in runs that each start at a PCR
+                    segs, run, run_pcr = [], [], None
+                    for j in range(i, n, TS):
+                        pkt = self.rw.packet(buf[j:j + TS])
+                        if self.rw.pkt_pcr is not None and run:
+                            segs.append((run_pcr, b"".join(run)))
+                            run = []
+                        if self.rw.pkt_pcr is not None:
+                            run_pcr = self.rw.pkt_pcr
+                        elif not run:
+                            run_pcr = None
+                        run.append(pkt)
+                    if run:
+                        segs.append((run_pcr, b"".join(run)))
+                    self.enqueue(segs)
             buf = buf[n:]
         ff.wait()
         err = ff.stderr.read().decode(errors="replace").strip()
@@ -190,6 +336,7 @@ class Relay:
     # ----- commands ---------------------------------------------------------------
     def run(self):
         threading.Thread(target=self.heartbeat, daemon=True).start()
+        threading.Thread(target=self.pacer, daemon=True).start()
         for line in sys.stdin:
             try:
                 cmd = json.loads(line)
@@ -214,6 +361,8 @@ class Relay:
                 self.cue = cmd["cue"]
                 self.send_cue()
         self.alive = False
+        with self.qc:
+            self.qc.notify_all()
         self.stop()
         if self.fill and self.fill.poll() is None:
             self.fill.kill()
