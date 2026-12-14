@@ -113,6 +113,9 @@ class Rewriter:
         self.pending = False          # a new source: set offset at its first stamp
         self.out_pcr = None           # last PCR base sent, and when (monotonic)
         self.out_wall = 0.0
+        self.clock0 = None            # (PCR, monotonic): the stream's clock from the start
+        self.mark = None              # this packet's due time (90 kHz), if it has one
+        self.last_sent = None         # the last mark actually sent (the relay sets it)
 
     def new_clip(self):
         """The next packets come from another source (a clip, the filler)."""
@@ -121,8 +124,23 @@ class Rewriter:
 
     # ----- time ----------------------------------------------------------------
     def _expected(self):
-        """Where the stream's clock is now: the last PCR sent, run on."""
-        return (self.out_pcr + int((time.monotonic() - self.out_wall) * 90000)) % WRAP
+        """Where the next source's first PCR goes: the stream's own clock,
+        which runs at real time from the first source on, but never before
+        one frame after the last PCR sent (so no picture is shown twice).
+
+        Not the last PCR run on: each new ffmpeg (-re) sends its first
+        moments about 0.3 s ahead of real time, and carrying that on put
+        every following clip 0.3 s further ahead, the black too. Receivers
+        fell a second or more behind and raced to catch up after each
+        clip change (GB3JT, 14 Dec 2026)."""
+        now = time.monotonic()
+        if self.clock0 is None:
+            self.clock0 = (self.out_pcr, self.out_wall)
+        c0, w0 = self.clock0
+        clock = (c0 + int((now - w0) * 90000)) % WRAP
+        last = self.last_sent if self.last_sent is not None else self.out_pcr
+        after = (last + 1800) % WRAP                          # a frame at 50p
+        return after if (after - clock) % WRAP < WRAP // 2 else clock
 
     def _shift(self, t, is_pcr):
         if self.pending:
@@ -139,6 +157,7 @@ class Rewriter:
         base = (b[0] << 25) | (b[1] << 17) | (b[2] << 9) | (b[3] << 1) | (b[4] >> 7)
         base = self._shift(base, True)
         self.out_pcr, self.out_wall = base, time.monotonic()
+        self.mark = base
         pkt[6] = (base >> 25) & 0xFF
         pkt[7] = (base >> 17) & 0xFF
         pkt[8] = (base >> 9) & 0xFF
@@ -175,6 +194,8 @@ class Rewriter:
                 self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
             else:
                 self._write_ts(pkt, off + 9, first)
+            if self.mark is None:
+                self.mark = (first - MUXDELAY_90K) % WRAP
 
     # ----- packets -------------------------------------------------------------
     def _section(self, pkt):
@@ -187,15 +208,9 @@ class Rewriter:
         return off, ((pkt[off + 1] & 0x0F) << 8) | pkt[off + 2]
 
     def packet(self, data: bytes) -> bytes:
+        self.mark = None
         pkt = bytearray(data)
         pid = ((pkt[1] & 0x1F) << 8) | pkt[2]
-        # continuity counters run on across sources
-        if pkt[3] & 0x10:
-            n = (self.cc.get(pid, -1) + 1) & 0x0F
-            self.cc[pid] = n
-        else:
-            n = self.cc.get(pid, 0)
-        pkt[3] = (pkt[3] & 0xF0) | n
         if pid == 0:
             off, length = self._section(pkt)
             if off is None:
@@ -235,6 +250,20 @@ class Rewriter:
         if pkt[1] & 0x40:
             self._pes(pkt)
         return bytes(pkt)
+
+    def number(self, data: bytes) -> bytes:
+        """Continuity counters that run on across sources, set as packets
+        are sent (a cut drops packets already rewritten)."""
+        out = bytearray(data)
+        for i in range(0, len(out), TS):
+            pid = ((out[i + 1] & 0x1F) << 8) | out[i + 2]
+            if out[i + 3] & 0x10:
+                n = (self.cc.get(pid, -1) + 1) & 0x0F
+                self.cc[pid] = n
+            else:
+                n = self.cc.get(pid, 0)
+            out[i + 3] = (out[i + 3] & 0xF0) | n
+        return bytes(out)
 
     def _restamp(self, pkt, off, sec):
         sec[5] = (sec[5] & 0xC1) | (self.version << 1)
@@ -429,7 +458,7 @@ class SrtPlayer:
     def _ffmpeg_args(self, path, still, start):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7",
+        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7", "-flush_packets", "1",
                   "-pat_period", "0.2", "pipe:1"]
         if still:
             cached = self._still_cache(path)
@@ -554,7 +583,7 @@ class SrtPlayer:
         self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
                              + ["-stream_loop", "-1", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0",
                                 "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
-                                "-muxdelay", "0.7", "-pat_period", "0.2", "pipe:1"])
+                                "-muxdelay", "0.7", "-flush_packets", "1", "-pat_period", "0.2", "pipe:1"])
         self._tell(op="filler", args=self._filler_args)
         log.info("SRT filler ready: black between clips")
 

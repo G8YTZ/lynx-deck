@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 
-from .srt_player import TS, Rewriter
+from .srt_player import TS, WRAP, Rewriter
 
 
 class Relay:
@@ -77,7 +77,7 @@ class Relay:
             try:
                 if self.slt is None or self.slt.poll() is not None:
                     self._start_slt()
-                self.slt.stdin.write(data)
+                self.slt.stdin.write(self.rw.number(data))
                 self.slt.stdin.flush()
                 up = True
             except (BrokenPipeError, OSError):
@@ -150,6 +150,7 @@ class Relay:
         """One ffmpeg's packets: sent while it is on air. A clip goes on air
         with its first packet (its PAT); the filler at its next PAT."""
         buf = b""
+        gate = None                           # (mark, monotonic): this source's clock
         while True:
             chunk = ff.stdout.read1(TS * 64)
             if not chunk:
@@ -162,6 +163,7 @@ class Relay:
                     self.rw.new_clip()
                     self.end_filler()
                     self.event(ev="onair", what="clip")
+                runs = []
                 if ff is self.on_air:
                     i = 0
                     if self.cut_at_pat:
@@ -169,9 +171,42 @@ class Relay:
                             i += TS
                         if i < n:
                             self.cut_at_pat = False
-                    if i < n:
-                        self.send(b"".join(self.rw.packet(buf[j:j + TS])
-                                           for j in range(i, n, TS)))
+                    run, mark = [], None
+                    for j in range(i, n, TS):
+                        pkt = self.rw.packet(buf[j:j + TS])
+                        if self.rw.mark is not None and run:
+                            runs.append((mark, b"".join(run)))
+                            run = []
+                        if self.rw.mark is not None:
+                            mark = self.rw.mark
+                        elif not run:
+                            mark = None
+                        run.append(pkt)
+                    if run:
+                        runs.append((mark, b"".join(run)))
+            # Never early: each run waits for its time on this source's own
+            # clock, set by its first packet. ffmpeg -re sends a new
+            # source's first moments about 0.3 s ahead of real time; that
+            # lead built up clip after clip, receivers fell behind and raced
+            # to catch up (GB3JT, 14 Dec 2026). After the start ffmpeg runs
+            # true and this does not wait. Sent outside the switch lock, so
+            # a cut is never held up by it.
+            for mark, data in runs:
+                if mark is not None:
+                    now = time.monotonic()
+                    if gate is None:
+                        gate = (mark, now)
+                    d = (mark - gate[0]) % WRAP
+                    due = gate[1] + (d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000))
+                    if due - now > 2.0:
+                        gate, due = (mark, now), now       # a jump (resumed): start again
+                    if due > now:
+                        time.sleep(due - now)
+                if ff is not self.on_air:
+                    break                                  # cut away while waiting
+                self.send(data)
+                if mark is not None:
+                    self.rw.last_sent = mark
             buf = buf[n:]
         ff.wait()
         err = ff.stderr.read().decode(errors="replace").strip()
