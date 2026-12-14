@@ -84,5 +84,7 @@ state_file: "config/state.json"
 # srt_uri: srt://lynx-tx.local:9101       # the Tx, and its input's port (a Listener)
 # srt_latency: 500                        # ms
 # srt_passphrase: ""
-# srt_size: 1920x1080                     # for stills
+# srt_size: 3840x2160                     # stills and the black between clips:
+# srt_codec: hevc                         #   make them the clips' format (hevc or h264),
+#                                         #   so a cut to one never changes the stream
 # srt_fps: 25

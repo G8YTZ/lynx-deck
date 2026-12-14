@@ -59,7 +59,8 @@ class Config:
     srt_latency: int = 500               # ms
     srt_passphrase: str = ""
     srt_bitrate_k: int = 6000            # H.264, kb/s
-    srt_size: str = "1920x1080"          # the Pi 4's encoder stops at 1080p
+    srt_size: str = "3840x2160"          # stills and the black, as the clips
+    srt_codec: str = "hevc"              # stills and the black: hevc or h264, as the clips
     srt_fps: int = 25
     srt_maxbw_mbps: int = 100            # SRT send ceiling; stops keyframes being paced out
 

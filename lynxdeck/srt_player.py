@@ -410,6 +410,14 @@ class SrtPlayer:
                         + ["-stream_loop", "-1", "-i", str(cached), "-map", "0:v:0", "-map", "0:a:0",
                            "-c", "copy"] + common)
             threading.Thread(target=self._encode_still, args=(Path(path),), daemon=True).start()
+            black = self._filler_cache()
+            if self._fmt() != "h264" and black.is_file():
+                # HEVC cannot be encoded live on a Pi 4: the black (the
+                # clips' format) until this still is ready.
+                log.info("Still %s not encoded yet: black until it is", Path(path).name)
+                return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
+                        + ["-stream_loop", "-1", "-i", str(black), "-map", "0:v:0",
+                           "-map", "0:a:0", "-c", "copy"] + common)
             return (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
                     + self._still_encode_args(path, None) + common)
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
@@ -435,19 +443,31 @@ class SrtPlayer:
         except OSError:
             stamp = 0
         return (Path(self.cfg.media_dir) / ".stills"
-                / f"{p.stem}.{w}x{h}.{int(self.cfg.srt_fps)}.{stamp}.ts")
+                / f"{p.stem}.{w}x{h}.{int(self.cfg.srt_fps)}.{self._fmt()}.{stamp}.ts")
+
+    def _video_enc(self, rate, gop):
+        """Stills and the black in the clips' format (srt_codec), so a cut to
+        one changes nothing in the stream (G8YTZ, 14 Dec 2026). HEVC by
+        software (the Pi 4 has no HEVC encoder): slow, but done once."""
+        if getattr(self.cfg, "srt_codec", "h264").lower() in ("hevc", "h265"):
+            return ["-c:v", "libx265", "-preset", "ultrafast", "-b:v", rate, "-x265-params", f"log-level=error:keyint={gop}:min-keyint={gop}"]
+        if self._still_encoder == "h264_v4l2m2m":
+            return ["-c:v", "h264_v4l2m2m", "-b:v", rate, "-g", str(gop)]
+        return ["-c:v", "libx264", "-preset", "veryfast", "-b:v", rate, "-g", str(gop)]
+
+    def _fmt(self):
+        return f"{getattr(self.cfg, 'srt_codec', 'h264').lower()}"
 
     def _still_encode_args(self, path, seconds):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        enc = (["-c:v", "h264_v4l2m2m", "-b:v", "4M"] if self._still_encoder == "h264_v4l2m2m"
-               else ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-b:v", "4M"])
+        enc = self._video_enc("4M", fps)
         dur = ["-t", str(seconds)] if seconds else []
         return (["-loop", "1", "-framerate", str(fps)] + dur + ["-i", str(path),
                  "-f", "lavfi"] + dur + ["-i", "anullsrc=r=48000:cl=stereo",
                  "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
                         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-                 "-g", str(fps), "-pix_fmt", "yuv420p"] + enc
+                 "-pix_fmt", "yuv420p"] + enc
                 + ["-c:a", "aac", "-b:a", "96k"])
 
     def _encode_still(self, path):
@@ -477,7 +497,7 @@ class SrtPlayer:
     def _filler_cache(self):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         return (Path(self.cfg.media_dir) / ".stills"
-                / f"_black.{w}x{h}.{int(self.cfg.srt_fps)}.ts")
+                / f"_black.{w}x{h}.{int(self.cfg.srt_fps)}.{self._fmt()}.ts")
 
     def _filler(self):
         """Encoded once (a keyframe every 5 frames, so the relay can cut to
@@ -486,14 +506,14 @@ class SrtPlayer:
         if not out.is_file():
             w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
             fps = int(self.cfg.srt_fps)
-            enc = (["-c:v", "h264_v4l2m2m", "-b:v", "500k"] if self._still_encoder == "h264_v4l2m2m"
-                   else ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "500k"])
+            enc = self._video_enc("1M", 5)
             out.parent.mkdir(parents=True, exist_ok=True)
             tmp = out.with_suffix(".part")
-            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            gentle = (["nice", "-n", "19"] if shutil.which("nice") else [])
+            r = subprocess.run(gentle + ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                                 "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={fps}",
                                 "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2",
-                                "-g", "5", "-pix_fmt", "yuv420p"] + enc
+                                "-pix_fmt", "yuv420p"] + enc
                                + ["-c:a", "aac", "-b:a", "96k", "-f", "mpegts", str(tmp)],
                                capture_output=True)
             if r.returncode != 0 or not tmp.is_file():
