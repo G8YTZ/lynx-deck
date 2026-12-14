@@ -84,20 +84,99 @@ def crc32_mpeg(data: bytes) -> int:
     return crc
 
 
+WRAP = 1 << 33                    # PTS, DTS and PCR base: 90 kHz, 33 bits
+MUXDELAY_90K = 63000              # ffmpeg -muxdelay 0.7: PTS leads PCR by this
+
+
 class Rewriter:
-    """Packet by packet: new table versions per clip, a cue track in the PMT,
-    and cue packets on CUE_PID. Sections are assumed to fit one packet,
-    which ffmpeg's PAT and PMT always do."""
+    """Packet by packet, a splicer: one continuous transport stream out of
+    clip after clip (G8YTZ, 14 Dec 2026: "a constant stream with no
+    glitching").
+
+    Each clip is a fresh ffmpeg: its clock starts near zero again and its
+    continuity counters at 0. Here every source's PCR, PTS and DTS are
+    shifted so they carry on from the last source's at real time, and the
+    counters run on per PID, so a receiver (Lynx-Tx, Lynx Rx, a Zgemma)
+    sees one stream that never restarts. The PMT version changes only when
+    the streams themselves do (another codec, another sound): a decoder
+    then rebuilds, as it must; clip to clip in the same format it never
+    notices the join. The PMT also gains the cue track (CUE_PID).
+    Sections are assumed to fit one packet, which ffmpeg's always do."""
 
     def __init__(self):
         self.version = 0
         self.pmt_pids = set()
         self.cue_cc = 0
+        self.streams = None           # the PMT's (type, pid) list, to spot a change
+        self.cc = {}                  # pid -> last counter sent
+        self.offset = 0               # added to this source's PCR, PTS and DTS
+        self.pending = False          # a new source: set offset at its first stamp
+        self.out_pcr = None           # last PCR base sent, and when (monotonic)
+        self.out_wall = 0.0
 
     def new_clip(self):
-        self.version = (self.version + 1) % 32
+        """The next packets come from another source (a clip, the filler)."""
         self.pmt_pids = set()
+        self.pending = self.out_pcr is not None
 
+    # ----- time ----------------------------------------------------------------
+    def _expected(self):
+        """Where the stream's clock is now: the last PCR sent, run on."""
+        return (self.out_pcr + int((time.monotonic() - self.out_wall) * 90000)) % WRAP
+
+    def _shift(self, t, is_pcr):
+        if self.pending:
+            want = self._expected() if is_pcr else (self._expected() + MUXDELAY_90K) % WRAP
+            self.offset = (want - t) % WRAP
+            self.pending = False
+        return (t + self.offset) % WRAP
+
+    def _pcr(self, pkt):
+        """Shift the PCR in this packet's adaptation field, if any."""
+        if not (pkt[3] & 0x20) or pkt[4] < 7 or not (pkt[5] & 0x10):
+            return
+        b = pkt[6:12]
+        base = (b[0] << 25) | (b[1] << 17) | (b[2] << 9) | (b[3] << 1) | (b[4] >> 7)
+        base = self._shift(base, True)
+        self.out_pcr, self.out_wall = base, time.monotonic()
+        pkt[6] = (base >> 25) & 0xFF
+        pkt[7] = (base >> 17) & 0xFF
+        pkt[8] = (base >> 9) & 0xFF
+        pkt[9] = (base >> 1) & 0xFF
+        pkt[10] = ((base & 1) << 7) | (pkt[10] & 0x7F)
+
+    @staticmethod
+    def _read_ts(b, i):
+        return (((b[i] >> 1) & 7) << 30) | (b[i + 1] << 22) | ((b[i + 2] >> 1) << 15) \
+            | (b[i + 3] << 7) | (b[i + 4] >> 1)
+
+    @staticmethod
+    def _write_ts(b, i, t):
+        b[i] = (b[i] & 0xF0) | (((t >> 30) & 7) << 1) | 1
+        b[i + 1] = (t >> 22) & 0xFF
+        b[i + 2] = (((t >> 15) & 0x7F) << 1) | 1
+        b[i + 3] = (t >> 7) & 0xFF
+        b[i + 4] = ((t & 0x7F) << 1) | 1
+
+    def _pes(self, pkt):
+        """Shift PTS and DTS in a PES header starting in this packet."""
+        off = 4 + (1 + pkt[4] if pkt[3] & 0x20 else 0)
+        if off + 19 > TS or pkt[off:off + 3] != b"\x00\x00\x01":
+            return
+        if pkt[off + 3] in (0xBC, 0xBE, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF):
+            return
+        flags = pkt[off + 7] >> 6
+        if flags & 2:                                  # PTS (and DTS)
+            pts = self._read_ts(pkt, off + 9)
+            dts = self._read_ts(pkt, off + 14) if flags == 3 else None
+            first = self._shift(dts if dts is not None else pts, False)
+            if dts is not None:
+                self._write_ts(pkt, off + 14, first)
+                self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
+            else:
+                self._write_ts(pkt, off + 9, first)
+
+    # ----- packets -------------------------------------------------------------
     def _section(self, pkt):
         if not pkt[1] & 0x40:
             return None, None
@@ -107,12 +186,20 @@ class Rewriter:
         off += 1 + pkt[off]                       # pointer field
         return off, ((pkt[off + 1] & 0x0F) << 8) | pkt[off + 2]
 
-    def packet(self, pkt: bytes) -> bytes:
+    def packet(self, data: bytes) -> bytes:
+        pkt = bytearray(data)
         pid = ((pkt[1] & 0x1F) << 8) | pkt[2]
+        # continuity counters run on across sources
+        if pkt[3] & 0x10:
+            n = (self.cc.get(pid, -1) + 1) & 0x0F
+            self.cc[pid] = n
+        else:
+            n = self.cc.get(pid, 0)
+        pkt[3] = (pkt[3] & 0xF0) | n
         if pid == 0:
             off, length = self._section(pkt)
             if off is None:
-                return pkt
+                return bytes(pkt)
             sec = bytearray(pkt[off:off + 3 + length])
             for i in range(8, len(sec) - 4, 4):
                 prog = (sec[i] << 8) | sec[i + 1]
@@ -122,8 +209,19 @@ class Rewriter:
         if pid in self.pmt_pids:
             off, length = self._section(pkt)
             if off is None:
-                return pkt
+                return bytes(pkt)
             sec = bytearray(pkt[off:off + 3 + length])
+            # the streams: (type, pid) after the program info; a change of
+            # codec or sound is a new version, nothing else is
+            pil = ((sec[10] & 0x0F) << 8) | sec[11]
+            i, streams = 12 + pil, []
+            while i + 5 <= len(sec) - 4:
+                streams.append((sec[i], ((sec[i + 1] & 0x1F) << 8) | sec[i + 2]))
+                i += 5 + (((sec[i + 3] & 0x0F) << 8) | sec[i + 4])
+            if streams != self.streams:
+                if self.streams is not None:
+                    self.version = (self.version + 1) % 32
+                self.streams = streams
             # add the cue track before the CRC: type 0x06, registration "KLVA"
             es = bytes([0x06, 0xE0 | (CUE_PID >> 8), CUE_PID & 0xFF, 0xF0, 6,
                         0x05, 4]) + b"KLVA"
@@ -133,7 +231,10 @@ class Rewriter:
                 sec[1] = (sec[1] & 0xF0) | (n >> 8)
                 sec[2] = n & 0xFF
             return self._restamp(pkt, off, sec)
-        return pkt
+        self._pcr(pkt)
+        if pkt[1] & 0x40:
+            self._pes(pkt)
+        return bytes(pkt)
 
     def _restamp(self, pkt, off, sec):
         sec[5] = (sec[5] & 0xC1) | (self.version << 1)
@@ -141,7 +242,7 @@ class Rewriter:
         sec = body + crc32_mpeg(body).to_bytes(4, "big")
         out = bytes(pkt[:off]) + sec
         if len(out) > TS:
-            return pkt                             # would not fit: leave it be
+            return bytes(pkt)                      # would not fit: leave it be
         return out + b"\xFF" * (TS - len(out))
 
     def cue_packets(self, cue: dict) -> bytes:
