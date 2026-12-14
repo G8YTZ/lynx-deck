@@ -599,9 +599,15 @@ class SrtPlayer:
     # within AC-3 without a break. Only the sound is converted, and only
     # when it is not AC-3 already; the pictures are never touched.
 
+    def _house_mode(self):
+        """stereo (AAC, the default), surround (AC-3) or copy."""
+        a = str(getattr(self.cfg, "srt_audio", "stereo")).lower().replace(" ", "")
+        if a in ("5.1", "51", "surround", "ac3", "ac-3"):
+            return "surround"
+        return "copy" if a == "copy" else "stereo"
+
     def _house_audio(self):
-        a = str(getattr(self.cfg, "srt_audio", "ac3")).lower()
-        return "ac3" if a == "ac3" else "aac"
+        return "ac3" if self._house_mode() == "surround" else "aac"
 
     def _audio_info(self, path):
         """(codec, channels) of a clip's first sound, or None; cached."""
@@ -623,19 +629,32 @@ class SrtPlayer:
         return cache[key]
 
     def _audio_args(self, path):
-        """Input additions and output options for a clip's sound."""
-        if str(getattr(self.cfg, "srt_audio", "ac3")).lower() != "ac3":
+        """Input additions and output options for a clip's sound. In the
+        house format it is copied untouched; otherwise converted once.
+        Stereo (the default, G8YTZ 14 Dec 2026): AAC stereo, a 5.1 clip
+        folded down. 5.1: AC-3, stereo as 2.0. (AC-3 for everyone made a Pi 5
+        Lynx Rx jump once a second, GB3JT, 14 Dec 2026; most clips are AAC
+        stereo anyway.)"""
+        mode = self._house_mode()
+        if mode == "copy":
             return [], ["-map", "0:a:0?", "-c:a", "copy"]
         info = self._audio_info(path)
-        if info is None:                     # no sound: silent 2.0, so the stream keeps its sound
+        if info is None:                     # no sound: silence, so the stream keeps its sound
+            enc = (["-c:a", "ac3", "-b:a", "192k"] if mode == "surround"
+                   else ["-c:a", "aac", "-b:a", "192k"])
             return (["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"],
-                    ["-map", "1:a:0", "-c:a", "ac3", "-b:a", "192k", "-shortest"])
+                    ["-map", "1:a:0"] + enc + ["-shortest"])
         codec, ch = info
-        if codec == "ac3":
+        if mode == "surround":
+            if codec == "ac3":
+                return [], ["-map", "0:a:0", "-c:a", "copy"]
+            if ch > 2:
+                return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "6", "-b:a", "448k"]
+            return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "2", "-b:a", "256k"]
+        if codec == "aac" and ch == 2:
             return [], ["-map", "0:a:0", "-c:a", "copy"]
-        if ch > 2:
-            return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "6", "-b:a", "448k"]
-        return [], ["-map", "0:a:0", "-c:a", "ac3", "-ac", "2", "-b:a", "256k"]
+        # 5.1 folded down (centre and surrounds at -3 dB), mono to both sides
+        return [], ["-map", "0:a:0", "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "192k"]
 
     def _still_encode_args(self, path, seconds):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))

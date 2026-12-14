@@ -61,7 +61,7 @@ class Config:
     srt_bitrate_k: int = 6000            # H.264, kb/s
     srt_size: str = "3840x2160"          # stills and the black, as the clips
     srt_codec: str = "hevc"              # stills and the black: hevc or h264, as the clips
-    srt_audio: str = "ac3"               # house sound: ac3 (stereo as 2.0, 5.1 kept), or copy
+    srt_audio: str = "stereo"            # house sound: stereo (AAC), 5.1 (AC-3), or copy
     srt_fps: int = 25
     srt_maxbw_mbps: int = 100            # SRT send ceiling; stops keyframes being paced out
 
