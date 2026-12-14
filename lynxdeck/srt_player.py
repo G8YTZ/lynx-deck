@@ -197,8 +197,11 @@ class Rewriter:
                 self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
             else:
                 self._write_ts(pkt, off + 9, first)
-            if self.mark is None and 0xE0 <= pkt[off + 3] <= 0xEF:   # pictures only
-                self.mark = (first - MUXDELAY_90K) % WRAP
+            # (The gate times by the PCR alone. A picture's decode time less
+            # the mux delay was used as well, but in the Sony camera's clips
+            # the two sit 280 ms apart: packets were held by one clock and
+            # found late by the other, 19 times a second, and the stream went
+            # out in lumps (GB3JT, 14 Dec 2026).)
 
     # ----- packets -------------------------------------------------------------
     def _section(self, pkt):
@@ -485,7 +488,7 @@ class SrtPlayer:
     def _ffmpeg_args(self, path, still, start):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.3", "-flush_packets", "1",
+        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.3", "-pcr_period", "20", "-flush_packets", "1",
                   "-pat_period", "0.2", "pipe:1"]
         if still:
             cached = self._still_cache(path)
@@ -616,7 +619,7 @@ class SrtPlayer:
         self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
                              + ["-stream_loop", "-1", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0",
                                 "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
-                                "-muxdelay", "0.3", "-flush_packets", "1", "-pat_period", "0.2", "pipe:1"])
+                                "-muxdelay", "0.3", "-pcr_period", "20", "-flush_packets", "1", "-pat_period", "0.2", "pipe:1"])
         self._tell(op="filler", args=self._filler_args)
         log.info("SRT filler ready: black between clips")
 
