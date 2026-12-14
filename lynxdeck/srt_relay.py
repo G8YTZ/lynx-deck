@@ -20,14 +20,13 @@ Events go out on stdout, likewise:
     {"ev": "link", "up": true|false}
 stdin closing (the Deck gone) ends the relay, its clip and the connection.
 
-THE FILLER (G8YTZ, 14 Dec 2026): between clips the Tx got nothing but cues
-while the next ffmpeg started and probed its file (170 ms to a second at
-every change), and nothing at all once the Deck stopped, so the Tx's input
-went quiet and turned orange. Now black with silence runs all the time
-beside the clips and goes on air whenever no clip is sending: at the end
-of a clip, at a stop, and until the next clip's first packet. Each cut is
-made at a PAT, which ffmpeg writes before every keyframe, so the Tx starts
-each side cleanly. The stream never goes quiet.
+THE FILLER (G8YTZ, 14 Dec 2026): once the Deck stopped, the Tx got only
+cues, so its input went quiet and turned orange. Now black with silence runs
+when no clip has been sending for half a second (a stop, the end of a
+playlist) and goes as the next clip's first packet arrives. Not beside
+the clips: a second ffmpeg running all the time made the clips judder
+(GB3JT, 14 Dec 2026). Each cut is made at a PAT, which ffmpeg writes
+before every keyframe. The stream never goes quiet for long.
 """
 import json
 import signal
@@ -95,23 +94,33 @@ class Relay:
             self.send_cue()
 
     # ----- a clip ------------------------------------------------------------------
+    IDLE_S = 0.5            # nothing on air this long: the filler starts
+
     def to_filler(self):
+        """The clip on air has gone. If another follows at once (a change,
+        a loop), nothing more happens; if none has started IDLE_S later,
+        the filler goes on air until one does."""
         with self.sw:
-            if self.on_air is not self.fill or self.fill is None:
-                self.on_air = self.fill
-                self.cut_at_pat = True
-                self.rw.new_clip()
+            self.on_air = None
+        t = threading.Timer(self.IDLE_S, self.start_filler)
+        t.daemon = True
+        t.start()
 
     def start_filler(self):
-        if not self.fill_args or not self.alive:
-            return
-        fill = subprocess.Popen(self.fill_args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         with self.sw:
-            old, self.fill = self.fill, fill
-            if self.on_air is None or self.on_air is old:
-                self.on_air, self.cut_at_pat = fill, True
-                self.rw.new_clip()
+            if (not self.fill_args or not self.alive or self.on_air is not None
+                    or (self.fill is not None and self.fill.poll() is None)):
+                return
+            fill = subprocess.Popen(self.fill_args, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE)
+            self.fill, self.on_air, self.cut_at_pat = fill, fill, True
+            self.rw.new_clip()
         threading.Thread(target=self.pump, args=(fill, None), daemon=True).start()
+
+    def end_filler(self):
+        fill, self.fill = self.fill, None
+        if fill is not None and fill.poll() is None:
+            fill.kill()
 
     def stop(self):
         ff, self.ff = self.ff, None
@@ -147,6 +156,7 @@ class Relay:
                 if ff is self.ff and self.on_air is not ff:
                     self.on_air, self.cut_at_pat = ff, True
                     self.rw.new_clip()
+                    self.end_filler()
                 if ff is self.on_air:
                     i = 0
                     if self.cut_at_pat:
@@ -160,11 +170,12 @@ class Relay:
             buf = buf[n:]
         ff.wait()
         err = ff.stderr.read().decode(errors="replace").strip()
-        if gen is None:                       # the filler: keep it going
-            if ff is self.fill and self.alive:
+        if gen is None:                       # the filler: again if it died on air
+            if ff is self.fill and self.on_air is ff and self.alive:
+                with self.sw:
+                    self.on_air, self.fill = None, None
                 time.sleep(1)
-                if ff is self.fill:
-                    self.start_filler()
+                self.start_filler()
             return
         if ff is self.ff:
             self.to_filler()
@@ -187,10 +198,7 @@ class Relay:
             elif op == "filler":
                 if cmd["args"] != self.fill_args:
                     self.fill_args = cmd["args"]
-                    old = self.fill
-                    self.start_filler()
-                    if old and old.poll() is None:
-                        old.kill()
+                    self.start_filler()       # if nothing is on air
             elif op == "cue":
                 self.cue = cmd["cue"]
                 self.send_cue()
