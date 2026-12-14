@@ -254,6 +254,25 @@ class Rewriter:
             self._pes(pkt)
         return bytes(pkt)
 
+    # End of stream for the decoder: show every picture held for reordering,
+    # now. Sent at a cut, a receiver otherwise held the old clip's last few
+    # pictures until the next clip's data pushed them out: a pause, a few
+    # more frames of the old clip, then the switch (GB3JT, 14 Dec 2026).
+    END_NAL = {0x24: b"\x00\x00\x01\x4a\x01",     # HEVC end of bitstream
+               0x1B: b"\x00\x00\x01\x0b",         # H.264 end of stream
+               0x02: b"\x00\x00\x01\xb7"}         # MPEG-2 sequence end
+
+    def end_of_stream(self) -> bytes:
+        for kind, pid in self.streams or []:
+            nal = self.END_NAL.get(kind)
+            if nal is None:
+                continue
+            pes = b"\x00\x00\x01\xe0" + (3 + len(nal)).to_bytes(2, "big") + b"\x80\x00\x00" + nal
+            stuff = TS - 4 - len(pes)
+            af = bytes([stuff - 1, 0x00]) + b"\xff" * (stuff - 2)
+            return bytes([0x47, 0x40 | (pid >> 8), pid & 0xFF, 0x30]) + af + pes
+        return b""
+
     def number(self, data: bytes) -> bytes:
         """Continuity counters that run on across sources, set as packets
         are sent (a cut drops packets already rewritten)."""

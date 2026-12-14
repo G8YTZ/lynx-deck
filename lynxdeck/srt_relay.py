@@ -73,8 +73,12 @@ class Relay:
             ["srt-live-transmit", "-q", "-a:yes", "-chunk:1316", "file://con", self.uri],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def send(self, data):
+    def send(self, data, src=None):
+        """src: the ffmpeg it came from; dropped if no longer on air (a cut
+        landed while its pump was between checking and sending)."""
         with self.lock:
+            if src is not None and src is not self.on_air:
+                return
             try:
                 if self.slt is None or self.slt.poll() is not None:
                     self._start_slt()
@@ -133,10 +137,19 @@ class Relay:
         if fill is not None and fill.poll() is None:
             fill.kill()
 
+    def end_clip(self):
+        """The clip on air ends (a cut, a stop, its own end): its decoder
+        told to show what it holds, after its last packet."""
+        with self.sw:
+            eos = self.rw.end_of_stream()
+        if eos:
+            self.send(eos)
+
     def stop(self):
         ff, self.ff = self.ff, None
-        if ff is not None:
+        if ff is not None and self.on_air is ff:
             self.to_filler()
+            self.end_clip()
         if ff and ff.poll() is None:
             try:
                 ff.send_signal(signal.SIGCONT)
@@ -214,7 +227,7 @@ class Relay:
                         self.late[1] = max(self.late[1], now - due)
                 if ff is not self.on_air:
                     break                                  # cut away while waiting
-                self.send(data)
+                self.send(data, ff)
                 if mark is not None:
                     self.rw.last_sent = mark
             buf = buf[n:]
@@ -227,8 +240,9 @@ class Relay:
                 time.sleep(1)
                 self.start_filler()
             return
-        if ff is self.ff:
+        if ff is self.ff and self.on_air is ff:
             self.to_filler()
+            self.end_clip()
         self.event(ev="end", gen=gen, rc=ff.returncode,
                    err=err.splitlines()[-1] if err else "")
 
