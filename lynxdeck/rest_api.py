@@ -119,7 +119,9 @@ def build_app(cfg, engine, deck_server=None, state=None):
                 return None
             name = {"aac": "AAC", "ac3": "AC3", "eac3": "E-AC3", "mp2": "MP2",
                     "mp3": "MP3"}.get(codec, "PCM" if codec.startswith("pcm") else codec.upper())
-            return name + (" 7.1" if ch >= 8 else " 5.1" if ch >= 6 else "")
+            # always the channels (G8YTZ, 14 Dec 2026: "tell me how many")
+            lay = {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(ch, f"{ch}ch" if ch else "")
+            return f"{name} {lay}".strip()
         srt = cfg.output == "srt" and hasattr(engine.player, "_house_mode")
         if clip.kind == "still":
             if srt:
@@ -134,7 +136,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
         if srt:
             mode = engine.player._house_mode()
             if mode == "stereo":
-                sound = "AAC"
+                sound = "AAC 2.0"
             elif mode == "surround":
                 # always which: stereo goes out as AC-3 2.0, surround as 5.1
                 sound = "AC3 5.1" if clip.ach > 2 else "AC3 2.0"
