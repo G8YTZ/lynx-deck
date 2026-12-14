@@ -53,6 +53,7 @@ class Relay:
         self.on_air = None                    # whose packets go out
         self.cut_at_pat = False               # going to it: wait for its PAT
         self.sw = threading.Lock()            # who is on air
+        self.late = [0, 0.0]                  # runs sent over a frame late, worst
         self.gen = 0
         self.up = None
         self.alive = True
@@ -90,9 +91,15 @@ class Relay:
         self.send(self.rw.cue_packets(self.cue))
 
     def heartbeat(self):
+        n = 0
         while self.alive:
             time.sleep(1)
             self.send_cue()
+            n += 1
+            if n % 30 == 0 and self.late[0]:
+                count, worst = self.late
+                self.late = [0, 0.0]
+                self.event(ev="late", count=count, worst_ms=round(worst * 1000))
 
     # ----- a clip ------------------------------------------------------------------
     IDLE_S = 0.5            # nothing on air this long: the filler starts
@@ -202,6 +209,9 @@ class Relay:
                         gate, due = (mark, now), now       # a jump (resumed): start again
                     if due > now:
                         time.sleep(due - now)
+                    elif now - due > 0.04:                 # over a frame late
+                        self.late[0] += 1
+                        self.late[1] = max(self.late[1], now - due)
                 if ff is not self.on_air:
                     break                                  # cut away while waiting
                 self.send(data)

@@ -85,7 +85,10 @@ def crc32_mpeg(data: bytes) -> int:
 
 
 WRAP = 1 << 33                    # PTS, DTS and PCR base: 90 kHz, 33 bits
-MUXDELAY_90K = 63000              # ffmpeg -muxdelay 0.7: PTS leads PCR by this
+# ffmpeg -muxdelay: how long before its time each picture is sent, so how
+# much of the old clip a receiver still shows after a cut (0.7 s played on
+# visibly, GB3JT, 14 Dec 2026). Receivers keep their own buffers.
+MUXDELAY_90K = 27000              # 0.3 s
 
 
 class Rewriter:
@@ -194,7 +197,7 @@ class Rewriter:
                 self._write_ts(pkt, off + 9, (pts + self.offset) % WRAP)
             else:
                 self._write_ts(pkt, off + 9, first)
-            if self.mark is None:
+            if self.mark is None and 0xE0 <= pkt[off + 3] <= 0xEF:   # pictures only
                 self.mark = (first - MUXDELAY_90K) % WRAP
 
     # ----- packets -------------------------------------------------------------
@@ -402,7 +405,11 @@ class SrtPlayer:
             except ValueError:
                 continue
             kind = ev.get("ev")
-            if kind == "onair":
+            if kind == "late":
+                log.warning("SRT output: %d runs of packets late in 30 s, worst %d ms "
+                            "(the clip reaching the Deck late: storage or CPU)",
+                            ev["count"], ev["worst_ms"])
+            elif kind == "onair":
                 self.on_air = ev.get("what", "nothing")
             elif kind == "link":
                 self.connected = ev["up"]
@@ -458,7 +465,7 @@ class SrtPlayer:
     def _ffmpeg_args(self, path, still, start):
         w, h = (int(x) for x in self.cfg.srt_size.lower().split("x"))
         fps = int(self.cfg.srt_fps)
-        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.7", "-flush_packets", "1",
+        common = ["-f", "mpegts", "-mpegts_flags", "+resend_headers", "-muxdelay", "0.3", "-flush_packets", "1",
                   "-pat_period", "0.2", "pipe:1"]
         if still:
             cached = self._still_cache(path)
@@ -583,7 +590,7 @@ class SrtPlayer:
         self._filler_args = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-re"] + self._no_burst
                              + ["-stream_loop", "-1", "-i", str(out), "-map", "0:v:0", "-map", "0:a:0",
                                 "-c", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
-                                "-muxdelay", "0.7", "-flush_packets", "1", "-pat_period", "0.2", "pipe:1"])
+                                "-muxdelay", "0.3", "-flush_packets", "1", "-pat_period", "0.2", "pipe:1"])
         self._tell(op="filler", args=self._filler_args)
         log.info("SRT filler ready: black between clips")
 
