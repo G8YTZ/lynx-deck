@@ -139,6 +139,13 @@ PAGE = r"""<!doctype html>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
+      <tr id="r-set-srtaudio" style="display:none"><th>Sound to the Tx</th><td>
+        <select id="set-srtAudio">
+          <option value="stereo">Stereo (AAC)</option>
+          <option value="5.1">5.1 surround (AC-3)</option>
+          <option value="copy">As stored (the stream changes format between AAC and AC-3 clips)</option>
+        </select>
+        <span class="muted">(one sound format on the stream: clips in it go untouched, others are converted once)</span></td></tr>
       <tr><th>Default clip</th><td>
         <select id="set-defaultClip"></select></td></tr>
       <tr><th>Default behaviour</th><td>
@@ -404,6 +411,10 @@ async function loadSettings() {
   document.getElementById('set-clockSecond').value = s.clockSecond;
   document.getElementById('set-srtUri').value = s.srtUri || '';
   document.getElementById('r-set-srt').style.display = s.srtUri ? '' : 'none';
+  const au = String(s.srtAudio || 'stereo').toLowerCase();
+  document.getElementById('set-srtAudio').value =
+    ['5.1', 'surround', 'ac3', 'ac-3'].includes(au) ? '5.1' : (au === 'copy' ? 'copy' : 'stereo');
+  document.getElementById('r-set-srtaudio').style.display = s.srtUri ? '' : 'none';
 }
 
 async function saveSettings() {
@@ -419,7 +430,8 @@ async function saveSettings() {
       clockOffset: Number(document.getElementById('set-clockOffset').value),
       clockSecond: document.getElementById('set-clockSecond').value,
       ...(document.getElementById('set-srtUri').value.trim()
-          ? {srtUri: document.getElementById('set-srtUri').value.trim()} : {}),
+          ? {srtUri: document.getElementById('set-srtUri').value.trim(),
+             srtAudio: document.getElementById('set-srtAudio').value} : {}),
     });
     msg.textContent = 'Saved.';
     setTimeout(() => msg.textContent = '', 3000);

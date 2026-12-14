@@ -24,6 +24,7 @@ EDITABLE = {
     "clockWeb": ("clock_web", str),
     "clockClip": ("clock_clip", int),
     "srtUri": ("srt_uri", str),
+    "srtAudio": ("srt_audio", str),
 }
 
 
@@ -83,6 +84,10 @@ class State:
                 raise ValueError(key + " is too long (40 characters at most)")
             if key == "clockClip" and not 1 <= typed <= 99:
                 raise ValueError("clockClip must be between 1 and 99")
+            if key == "srtAudio":
+                typed = typed.strip().lower()
+                if typed not in ("stereo", "5.1", "copy"):
+                    raise ValueError("srtAudio must be stereo, 5.1 or copy")
             if key == "srtUri":
                 typed = typed.strip()
                 import re

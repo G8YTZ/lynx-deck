@@ -449,6 +449,15 @@ class SrtPlayer:
             self._run(self.current, self.is_still, 0.0 if self.is_still else pos)
         log.info("SRT output now to %s", self.cfg.srt_uri)
 
+    async def apply_audio(self):
+        """A new house sound, from the web page: the black and the stills
+        are redone in it in the background (the relay takes the new black
+        when ready), and the clip on air carries on in it from where it was."""
+        threading.Thread(target=self._encode_stills, daemon=True).start()
+        if self.current is not None and not self.is_still and self._t_start and not self.paused:
+            self._run(self.current, False, await self.get_time())
+        log.info("SRT house sound now %s", self._house_mode())
+
     def _start_relay_locked(self):
         self._out.release()
         try:

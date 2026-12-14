@@ -145,12 +145,21 @@ def build_app(cfg, engine, deck_server=None, state=None):
         check(x_lynx_token)
         if state is None:
             raise HTTPException(503, "settings unavailable")
+        was_uri, was_audio = cfg.srt_uri, str(getattr(cfg, "srt_audio", "stereo"))
         try:
             applied = state.save(body)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+        # (the form sends every field: act only on a real change, or each
+        # save of any setting restarted the clip on air)
+        if applied.get("srtUri") == was_uri:
+            applied.pop("srtUri")
+        if "srtAudio" in applied and applied["srtAudio"] == was_audio.lower():
+            applied.pop("srtAudio")
         if "srtUri" in applied and hasattr(engine.player, "relink"):
             await engine.player.relink()
+        if "srtAudio" in applied and hasattr(engine.player, "apply_audio"):
+            await engine.player.apply_audio()
         await engine.library.scan()
         engine.notify_library_changed()
         if {"clockOffset", "clockSecond"} & applied.keys():
