@@ -38,6 +38,9 @@ class Clip:
     dog: bool = True   # draw the DOG over this clip (when one is uploaded)
     trim_in: float = 0.0    # seconds: where the clip starts (an editor's in-point)
     trim_out: float = 0.0   # seconds: where it ends; 0 = its own end
+    height: int = 0         # picture lines
+    acodec: str = ""        # its sound: codec and channels ("" none)
+    ach: int = 0
 
 
 class Library:
@@ -144,7 +147,9 @@ class Library:
                     t_out = 0.0
                 duration = (t_out or duration) - t_in
             clips.append(Clip(len(clips) + 1, p.name.replace(" ", "_"), p, kind,
-                              duration, probe["codec"], behaviour, dog, t_in, t_out))
+                              duration, probe["codec"], behaviour, dog, t_in, t_out,
+                              probe.get("height", 0), probe.get("acodec", ""),
+                              probe.get("ach", 0)))
         self.clips = clips
         log.info("Library: %d clips", len(clips))
         for c in clips:
@@ -161,8 +166,8 @@ GENTLE = ((["nice", "-n", "19"] if shutil.which("nice") else [])
 
 async def _probe(path: Path):
     proc = await asyncio.create_subprocess_exec(
-        *GENTLE, "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=codec_name:format=duration",
+        *GENTLE, "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_type,codec_name,height,channels:format=duration",
         "-of", "json", str(path),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -171,8 +176,12 @@ async def _probe(path: Path):
         return None
     try:
         info = json.loads(out)
-        codec = info["streams"][0]["codec_name"]
+        streams = info.get("streams") or []
+        v = next(x for x in streams if x.get("codec_type") == "video")
+        a = next((x for x in streams if x.get("codec_type") == "audio"), {})
+        codec = v["codec_name"]
         duration = float(info.get("format", {}).get("duration") or 0)
-    except (ValueError, KeyError, IndexError):
+    except (ValueError, KeyError, StopIteration):
         return None
-    return {"codec": codec, "duration": duration}
+    return {"codec": codec, "duration": duration, "height": int(v.get("height") or 0),
+            "acodec": a.get("codec_name", ""), "ach": int(a.get("channels") or 0)}

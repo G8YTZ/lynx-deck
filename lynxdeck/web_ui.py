@@ -46,6 +46,10 @@ PAGE = r"""<!doctype html>
   input[type=number] { background:#2a2a2a; color:var(--text); border:1px solid var(--line);
                        border-radius:5px; padding:5px 8px; width:90px; font-size:13px; }
   .warn { color:#ffb454; }
+  /* as Lynx's bar: picture blue-grey, sound grey */
+  .badge { color:#fff; font-weight:600; padding:10px 18px; border-radius:6px; font-size:15px;
+           border:1px solid transparent; line-height:normal; display:inline-block; }
+  .badge.vid { background:#304860; } .badge.snd { background:#404048; }
   .del:hover { color:var(--red); }
   /* Red tick boxes everywhere: browsers otherwise pick their own colour
      (white on Firefox for Mac, red on Firefox for Ubuntu). */
@@ -70,11 +74,14 @@ PAGE = r"""<!doctype html>
         <span class="muted" id="fmt"></span>
       </div>
     </div>
-    <div class="row" style="margin-top:14px">
-      <button onclick="act('play')">Play</button>
-      <button class="ghost" onclick="act('stop')">Stop</button>
-      <button class="ghost" onclick="toggle('loop')">Loop: <span id="loop">off</span></button>
-      <button class="ghost" onclick="toggle('singleClip')">Single: <span id="single">off</span></button>
+    <div class="row" style="margin-top:14px; justify-content:space-between">
+      <div class="row">
+        <button onclick="act('play')">Play</button>
+        <button class="ghost" onclick="act('stop')">Stop</button>
+        <button class="ghost" onclick="toggle('loop')">Loop: <span id="loop">off</span></button>
+        <button class="ghost" onclick="toggle('singleClip')">Single: <span id="single">off</span></button>
+      </div>
+      <div class="row" id="badges"></div>
     </div>
   </div>
 
@@ -517,7 +524,19 @@ async function shutdown() {
     'Shutting down. Wait for the activity light to stop before removing power.';
 }
 
+let badgeClip = null;
+async function loadBadges() {
+  try {
+    const o = await api('/system/output');
+    const b = o.badges || {};
+    document.getElementById('badges').innerHTML =
+      (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
+      (b.sound ? `<span class="badge snd" title="The sound going out">${b.sound}</span>` : '');
+  } catch (e) {}
+}
+
 function paint(t) {
+  if (t.clipIndex !== badgeClip) { badgeClip = t.clipIndex; loadBadges(); }
   document.getElementById('tc').textContent = t.timecode || '00:00:00:00';
   document.getElementById('status').textContent = t.status || '-';
   document.getElementById('clip').textContent = t.clipIndex ?? '-';
@@ -640,6 +659,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadDog();
   setInterval(refresh, 1000);
   setInterval(loadStatus, 5000);
+  setInterval(loadBadges, 5000);
 })();
 </script>
 </body>

@@ -106,7 +106,38 @@ def build_app(cfg, engine, deck_server=None, state=None):
         if clip:
             info["clip"] = {"name": clip.name, "kind": clip.kind,
                             "codec": clip.codec, "behaviour": clip.behaviour}
+            info["badges"] = _badges(clip)
         return info
+
+    def _badges(clip):
+        """The picture and sound going out, labelled as Lynx's own bar
+        labels them (HEVC HD, AAC, AC3 5.1)."""
+        def size(h):
+            return "4K" if h >= 2000 else "HD" if h >= 1000 else "720" if h >= 700 else "SD"
+        def snd(codec, ch):
+            if not codec:
+                return None
+            name = {"aac": "AAC", "ac3": "AC3", "eac3": "E-AC3", "mp2": "MP2",
+                    "mp3": "MP3"}.get(codec, "PCM" if codec.startswith("pcm") else codec.upper())
+            return name + (" 7.1" if ch >= 8 else " 5.1" if ch >= 6 else "")
+        srt = cfg.output == "srt" and hasattr(engine.player, "_house_mode")
+        if clip.kind == "still":
+            if srt:
+                w, h = (int(x) for x in cfg.srt_size.lower().split("x"))
+                video = f"{'AVC' if engine.player._fmt().startswith('h264') else 'HEVC'} {size(h)}"
+            else:
+                video = "STILL"
+        else:
+            video = (f"{ {'hevc': 'HEVC', 'h264': 'AVC', 'mpeg2video': 'MPEG2'}.get(clip.codec, clip.codec.upper())} "
+                     f"{size(clip.height)}").strip()
+        sound = snd(clip.acodec, clip.ach)
+        if srt:
+            mode = engine.player._house_mode()
+            if mode == "stereo":
+                sound = "AAC"
+            elif mode == "surround":
+                sound = "AC3 5.1" if clip.ach > 2 else "AC3"
+        return {"video": video, "sound": sound}
 
     @app.get("/system/network")
     async def network():
