@@ -167,45 +167,69 @@ class Relay:
         return True
 
     def _black(self):
-        gate, data = None, self.black_ts
+        """Loop the black, rewriting each few packets just before they go:
+        rewritten a whole pass ahead, its timestamps ran 2 s past what had
+        been sent, and the next clip was placed after them, 2 s ahead
+        (receivers raced to catch up; GB3JT, 14 Dec 2026)."""
+        data, step = self.black_ts, TS * 8
         while self.alive and self.on_air is self.BLACK:
+            gate = None                       # each pass: its own clock from its start
             with self.sw:
                 if self.on_air is not self.BLACK:
-                    break
-                self.rw.new_clip()            # each pass placed after the last
-                runs, run, mark = [], [], None
-                for j in range(0, len(data), TS):
-                    pkt = self.rw.packet(data[j:j + TS])
-                    if self.rw.mark is not None and run:
-                        runs.append((mark, b"".join(run)))
-                        run = []
-                    if self.rw.mark is not None:
-                        mark = self.rw.mark
-                    elif not run:
-                        mark = None
-                    run.append(pkt)
-                if run:
-                    runs.append((mark, b"".join(run)))
-            gate = None                       # a new pass: its own clock from here
-            for mark, chunk in runs:
-                if mark is not None:
-                    now = time.monotonic()
-                    if gate is None:
-                        gate = (mark, now)
-                    d = (mark - gate[0]) % WRAP
-                    due = gate[1] + (d / 90000 if d < WRAP // 2 else 0.0)
-                    if due > now:
-                        time.sleep(min(due - now, 0.6))
-                if self.on_air is not self.BLACK:
                     return
-                self.send(chunk, self.BLACK)
-                if mark is not None:
-                    self.rw.last_sent = mark
+                self.rw.new_clip()            # placed after what went before
+            for j0 in range(0, len(data), step):
+                with self.sw:
+                    if self.on_air is not self.BLACK:
+                        return
+                    runs, run, mark = [], [], None
+                    for j in range(j0, min(j0 + step, len(data)), TS):
+                        pkt = self.rw.packet(data[j:j + TS])
+                        if self.rw.mark is not None and run:
+                            runs.append((mark, b"".join(run)))
+                            run = []
+                        if self.rw.mark is not None:
+                            mark = self.rw.mark
+                        elif not run:
+                            mark = None
+                        run.append(pkt)
+                    if run:
+                        runs.append((mark, b"".join(run)))
+                for mark, chunk in runs:
+                    if mark is not None:
+                        self.wait_due(mark)
+                    if self.on_air is not self.BLACK:
+                        return
+                    self.send(chunk, self.BLACK)
+                    if mark is not None:
+                        self.rw.last_sent = mark
 
     def end_filler(self):
         fill, self.fill = self.fill, None
         if fill is not None and fill.poll() is None:
             fill.kill()
+
+    def wait_due(self, mark):
+        """Hold a run until its time on the station clock: every source is
+        sent by one clock, so a source placed a little ahead (clear of the
+        last) is sent that much later and nothing builds up from cut to cut
+        (it crept 0.1 s a cut, GB3JT, 14 Dec 2026)."""
+        due = self.rw.due(mark)
+        if due is None:
+            return
+        now = time.monotonic()
+        if due - now > 0.6:
+            # never hold the stream: a longer wait is a jump in the clip's
+            # own timestamps (or a resume); the clock takes it as now
+            self.jumps += 1
+            self.rw.rebase(mark)
+        elif due > now:
+            time.sleep(due - now)
+        elif now - due > 1.0:
+            self.rw.rebase(mark)              # a pause, or a source that fell well behind
+        elif now - due > 0.04:                # over a frame late
+            self.late[0] += 1
+            self.late[1] = max(self.late[1], now - due)
 
     def end_clip(self):
         """The clip on air ends (a cut, a stop, its own end): its decoder
@@ -286,24 +310,7 @@ class Relay:
             # a cut is never held up by it.
             for mark, data in runs:
                 if mark is not None:
-                    now = time.monotonic()
-                    if gate is None:
-                        gate = (mark, now)
-                    d = (mark - gate[0]) % WRAP
-                    due = gate[1] + (d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000))
-                    if due - now > 0.6:
-                        # Never hold the stream: ffmpeg runs at most ~0.4 s
-                        # ahead, so a longer wait is a jump in the clip's
-                        # own timestamps (or a resume): start the clock
-                        # again here. Held up to 2 s, a jump stopped the
-                        # stream dead (GB3JT, 14 Dec 2026).
-                        self.jumps += 1
-                        gate, due = (mark, now), now
-                    if due > now:
-                        time.sleep(due - now)
-                    elif now - due > 0.04:                 # over a frame late
-                        self.late[0] += 1
-                        self.late[1] = max(self.late[1], now - due)
+                    self.wait_due(mark)
                 if ff is not self.on_air:
                     break                                  # cut away while waiting
                 self.send(data, ff)

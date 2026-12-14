@@ -150,7 +150,7 @@ class Rewriter:
             # and after the last picture's own decode time: a thin source
             # (the black) carries PCRs sparsely, so pictures can be due well
             # after the last PCR sent
-            clear = (self.max_vdts - MUXDELAY_90K + 1800) % WRAP
+            clear = (self.max_vdts - MUXDELAY_90K + 5400) % WRAP   # 60 ms: a picture can lead its PCR by a little under the mux delay
             if (clear - after) % WRAP < WRAP // 2:
                 after = clear
         return after if (after - clock) % WRAP < WRAP // 2 else clock
@@ -170,12 +170,28 @@ class Rewriter:
         base = (b[0] << 25) | (b[1] << 17) | (b[2] << 9) | (b[3] << 1) | (b[4] >> 7)
         base = self._shift(base, True)
         self.out_pcr, self.out_wall = base, time.monotonic()
+        if self.clock0 is None:
+            self.clock0 = (base, self.out_wall)
         self.mark = base
         pkt[6] = (base >> 25) & 0xFF
         pkt[7] = (base >> 17) & 0xFF
         pkt[8] = (base >> 9) & 0xFF
         pkt[9] = (base >> 1) & 0xFF
         pkt[10] = ((base & 1) << 7) | (pkt[10] & 0x7F)
+
+    def due(self, mark):
+        """When a packet with this mark should leave, by the station clock
+        (the first PCR ever, run on at real time), or None before it."""
+        if self.clock0 is None:
+            return None
+        c0, w0 = self.clock0
+        d = (mark - c0) % WRAP
+        return w0 + (d / 90000 if d < WRAP // 2 else -((WRAP - d) / 90000))
+
+    def rebase(self, mark):
+        """A jump in a source's own timestamps: the station clock takes this
+        mark as now."""
+        self.clock0 = (mark, time.monotonic())
 
     @staticmethod
     def _read_ts(b, i):
@@ -265,6 +281,13 @@ class Rewriter:
                 sec[1] = (sec[1] & 0xF0) | (n >> 8)
                 sec[2] = n & 0xFF
             return self._restamp(pkt, off, sec)
+        if self.pending and not ((pkt[3] & 0x20) and pkt[4] >= 7 and (pkt[5] & 0x10)):
+            # A new source is placed by its own clock, its first PCR, never by
+            # a sound packet ahead of it: a 5.1 clip's AC-3 (passed through as
+            # stored) came first with times apart from its pictures, the clip
+            # was placed ahead, and receivers raced to catch up at its start
+            # (GB3JT, 14 Dec 2026). Anything before that PCR is dropped.
+            return b""
         self._pcr(pkt)
         if pkt[1] & 0x40:
             self._pes(pkt)
