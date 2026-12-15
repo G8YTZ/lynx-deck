@@ -147,9 +147,15 @@ class Relay:
         """The filler's file, remuxed as the clips are, into memory."""
         try:
             src = args[args.index("-i") + 1]
+            # The filler's file is pictures only (the sound is made live:
+            # srt_player._loop_inputs), so its silence is made here too, in
+            # the same format as the filler's own.
+            k = args.index("-c:a")
+            sound = args[k:k + 4]                 # -c:a <codec> -b:a <rate>
             r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", src,
-                                "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
-                                "-f", "mpegts", "-mpegts_flags", "+resend_headers",
+                                "-f", "lavfi", "-t", "2", "-i", "anullsrc=r=48000:cl=stereo",
+                                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"] + sound
+                               + ["-shortest", "-f", "mpegts", "-mpegts_flags", "+resend_headers",
                                 "-muxdelay", "0.3", "-pcr_period", "20", "-pat_period", "0.2",
                                 "pipe:1"], capture_output=True, timeout=30)
             data = r.stdout[: len(r.stdout) // TS * TS]
