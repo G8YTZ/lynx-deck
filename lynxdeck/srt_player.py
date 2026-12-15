@@ -48,6 +48,38 @@ from .player import PlayerError
 
 log = logging.getLogger(__name__)
 
+
+def _end_relay(relay):
+    """End a relay and everything it started. Asked politely (stdin closed:
+    it stops its clip and the link), then its whole process group. A relay
+    that had to be killed used to leave its srt-live-transmit, its filler
+    and its clip's ffmpeg running: after a few changes of address a Deck
+    was sending four streams at once, two to one Tx input, one to a
+    receiver tested earlier (GB3JT, 15 Dec 2026)."""
+    if relay is None:
+        return
+    if relay.poll() is None:
+        try:
+            relay.stdin.close()
+            relay.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    for sig, wait in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 1.0)):
+        try:
+            os.killpg(relay.pid, sig)          # its group: still there if any child is
+        except ProcessLookupError:
+            return
+        except OSError:
+            return
+        end = time.time() + wait
+        while time.time() < end:
+            relay.poll()                       # reap it, or it lingers as a zombie
+            try:
+                os.killpg(relay.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+
 KLV_KEY = bytes.fromhex("060E2B34020B01010E01030101000000")   # private use: Lynx cues
 CUE_PID = 0x1FF0
 TS = 188
@@ -371,6 +403,7 @@ class SrtPlayer:
         self.cue = {"clip": "", "dog": False, "clock": False}
         self.relay = None              # srt_relay.py: the connection and every packet
         self._out = threading.Lock()   # commands to the relay
+        self._relinking = False
         self.gen = 0                   # this clip's number, to match its events
         self.ff_pid = None             # this clip's ffmpeg, while it runs
         self._loop = None
@@ -408,7 +441,10 @@ class SrtPlayer:
         self.relay = subprocess.Popen(
             [sys.executable, "-m", "lynxdeck.srt_relay", self._uri()],
             cwd=str(Path(__file__).resolve().parent.parent),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+            # Its own process group, so ending it ends its children too
+            # (srt-live-transmit, the filler, the clip's ffmpeg): see _end_relay.
+            start_new_session=True)
         threading.Thread(target=self._events, args=(self.relay,), daemon=True).start()
         self._tell(op="cue", cue=self.cue)
         if self._filler_args:
@@ -418,6 +454,9 @@ class SrtPlayer:
         with self._out:
             try:
                 if self.relay is None or self.relay.poll() is not None:
+                    if self._relinking:
+                        return                 # relink starts the one new relay
+                    _end_relay(self.relay)     # a dead relay's children, if any
                     self._start_relay_locked()
                 self.relay.stdin.write(json.dumps(cmd) + "\n")
                 self.relay.stdin.flush()
@@ -441,14 +480,15 @@ class SrtPlayer:
         playing = bool(self._t_start) and not self.paused and self.current is not None
         with self._out:
             old, self.relay = self.relay, None
-        if old is not None and old.poll() is None:
-            try:
-                old.stdin.close()
-                old.wait(timeout=3)
-            except (OSError, subprocess.TimeoutExpired):
-                old.kill()
-        self.connected, self.link_since, self.on_air = False, None, "nothing"
-        self._start_relay()
+            self._relinking = True
+        try:
+            # Off the event loop: a stuck relay takes a few seconds to end,
+            # and the web page and the deck protocol must not wait on it.
+            await asyncio.get_running_loop().run_in_executor(None, _end_relay, old)
+            self.connected, self.link_since, self.on_air = False, None, "nothing"
+            self._start_relay()
+        finally:
+            self._relinking = False
         if playing:
             self._run(self.current, self.is_still, 0.0 if self.is_still else pos)
         log.info("SRT output now to %s", self.cfg.srt_uri)
@@ -950,12 +990,7 @@ class SrtPlayer:
 
     async def kill(self):
         relay, self.relay = self.relay, None
-        if relay and relay.poll() is None:
-            try:
-                relay.stdin.close()          # the relay stops its clip and the link
-                relay.wait(timeout=3)
-            except (subprocess.TimeoutExpired, OSError):
-                relay.kill()
+        await asyncio.get_running_loop().run_in_executor(None, _end_relay, relay)
 
     async def close(self):
         await self.kill()
