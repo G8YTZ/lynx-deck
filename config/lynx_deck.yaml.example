@@ -80,6 +80,8 @@ state_file: "config/state.json"
 # drawn here) or srt: each clip sent as it is stored (4K, 5.1 and all) over
 # one SRT connection to a Lynx-Tx SRT input, which draws the DOG and clock
 # from the cues the Deck sends with it. Stills are encoded at srt_size.
+# The web page's Settings, Output switches between the two (the Deck restarts)
+# and, once saved there, wins over this line.
 # output: srt
 # srt_uri: srt://lynx-tx.local:9101       # the Tx, and its input's port (a Listener)
 # srt_latency: 500                        # ms

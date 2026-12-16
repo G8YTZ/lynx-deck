@@ -143,6 +143,12 @@ PAGE = r"""<!doctype html>
   <div class="panel">
     <strong>Settings</strong>
     <table class="kv" style="margin-top:8px">
+      <tr><th>Output</th><td>
+        <select id="set-output" onchange="showSrtRows()">
+          <option value="hdmi">HDMI (the DOG and clock drawn here)</option>
+          <option value="srt">SRT to a Lynx-Tx (the Tx draws the DOG and clock)</option>
+        </select>
+        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
@@ -424,20 +430,35 @@ async function loadSettings() {
   document.getElementById('set-audioDelay').value = s.audioDelay;
   document.getElementById('set-clockOffset').value = s.clockOffset;
   document.getElementById('set-clockSecond').value = s.clockSecond;
+  document.getElementById('set-output').value = s.output === 'srt' ? 'srt' : 'hdmi';
+  document.getElementById('set-output').dataset.was = s.output;
   document.getElementById('set-srtUri').value = s.srtUri || '';
-  document.getElementById('r-set-srt').style.display = s.srtUri ? '' : 'none';
   const au = String(s.srtAudio || 'auto').toLowerCase();
   document.getElementById('set-srtAudio').value =
     ['5.1', 'surround', 'ac3', 'ac-3'].includes(au) ? '5.1'
       : (['copy', 'stereo', 'auto'].includes(au) ? au : 'auto');
-  document.getElementById('r-set-srtaudio').style.display = s.srtUri ? '' : 'none';
+  showSrtRows();
+}
+
+function showSrtRows() {
+  // the SRT rows go with SRT output; the address is kept while on HDMI
+  const srt = document.getElementById('set-output').value === 'srt';
+  document.getElementById('r-set-srt').style.display = srt ? '' : 'none';
+  document.getElementById('r-set-srtaudio').style.display = srt ? '' : 'none';
 }
 
 async function saveSettings() {
   const msg = document.getElementById('setmsg');
   msg.textContent = 'Saving...';
+  const output = document.getElementById('set-output').value;
+  const was = document.getElementById('set-output').dataset.was;
+  if (output !== was && !confirm(`Switch the Deck to ${output.toUpperCase()} output? ` +
+      'It restarts, so the picture goes for a few seconds.')) {
+    msg.textContent = ''; return;
+  }
   try {
-    await api('/settings', 'PUT', {
+    const r = await api('/settings', 'PUT', {
+      output,
       defaultClip: document.getElementById('set-defaultClip').value,
       defaultBehaviour: document.getElementById('set-defaultBehaviour').value,
       stillDuration: Number(document.getElementById('set-stillDuration').value),
@@ -449,6 +470,11 @@ async function saveSettings() {
           ? {srtUri: document.getElementById('set-srtUri').value.trim(),
              srtAudio: document.getElementById('set-srtAudio').value} : {}),
     });
+    if (r && r.restarting) {
+      msg.textContent = `Saved. Restarting on ${output.toUpperCase()}...`;
+      setTimeout(() => location.reload(), 8000);
+      return;
+    }
     msg.textContent = 'Saved.';
     setTimeout(() => msg.textContent = '', 3000);
   } catch (e) { msg.textContent = 'Failed: ' + e.message; }

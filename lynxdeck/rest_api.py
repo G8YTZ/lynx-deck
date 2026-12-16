@@ -180,6 +180,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
         if state is None:
             raise HTTPException(503, "settings unavailable")
         was_uri, was_audio = cfg.srt_uri, str(getattr(cfg, "srt_audio", "stereo"))
+        was_output = cfg.output
         try:
             applied = state.save(body)
         except ValueError as exc:
@@ -201,6 +202,13 @@ def build_app(cfg, engine, deck_server=None, state=None):
         if "audioDelay" in applied:
             await engine.player.audio_delay()
         log.info("Settings changed: %s", applied)
+        if applied.get("output", was_output) != was_output:
+            # the player is chosen at start-up: restart the Deck to swap it
+            log.warning("Output %s -> %s: restarting the Deck", was_output, cfg.output)
+            asyncio.get_running_loop().call_later(
+                1, lambda: subprocess.Popen(
+                    ["sudo", "/usr/bin/systemctl", "restart", "lynx-deck"]))
+            return {**state.current(), "restarting": True}
         return state.current()
 
     @app.get("/system/update")

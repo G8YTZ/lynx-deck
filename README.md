@@ -193,6 +193,12 @@ volume - are edited there too. They are saved to `config/state.json` and
 applied over the config at startup, so the config file stays as install-time
 defaults and is never rewritten.
 
+The output, HDMI or SRT to a Lynx-Tx, is chosen there as well (Settings,
+Output). Changing it restarts the Deck, as the player is picked at start-up,
+so the picture goes for a few seconds. SRT needs the Tx's address first; the
+address is kept while the Deck is on HDMI. Once saved from the web page, this
+choice wins over `output:` in the config file.
+
 Still duration only applies to clips set to `auto`; `loop` and `hold` hold a
 still indefinitely.
 

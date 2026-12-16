@@ -23,6 +23,7 @@ EDITABLE = {
     "clockTown": ("clock_town", str),
     "clockWeb": ("clock_web", str),
     "clockClip": ("clock_clip", int),
+    "output": ("output", str),
     "srtUri": ("srt_uri", str),
     "srtAudio": ("srt_audio", str),
 }
@@ -60,6 +61,12 @@ class State:
     def save(self, changes):
         """Validate, apply to the live config, and write to disk."""
         applied = {}
+        if "output" in changes:
+            out = str(changes["output"]).strip().lower()
+            if out not in ("hdmi", "srt"):
+                raise ValueError("output must be hdmi or srt")
+            if out == "srt" and not str(changes.get("srtUri", self.cfg.srt_uri)).strip():
+                raise ValueError("set the SRT address to the Tx before choosing SRT output")
         for key, value in changes.items():
             if key not in EDITABLE:
                 raise ValueError(f"unknown setting: {key}")
@@ -84,6 +91,8 @@ class State:
                 raise ValueError(key + " is too long (40 characters at most)")
             if key == "clockClip" and not 1 <= typed <= 99:
                 raise ValueError("clockClip must be between 1 and 99")
+            if key == "output":
+                typed = typed.strip().lower()
             if key == "srtAudio":
                 typed = typed.strip().lower()
                 if typed not in ("auto", "stereo", "5.1", "copy"):
