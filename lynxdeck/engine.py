@@ -407,13 +407,13 @@ class Engine:
                     time.monotonic() - self._snd_stereo_since > self.SND_RETRY_51_S):
                 log.info("HDMI sound: trying the clip's own channels again")
                 self._snd_stereo_since = None
-                await self._sound_reopen("auto")
+                await self._sound_reopen("fl-fr-lfe-fc-bl-br" if self.cfg.hdmi_channels == "5.1" else "auto")
             return
         self._snd_bad += 1
         if self._snd_bad == 2:
             log.warning("HDMI sound jammed (%s): reopening it", state)
             await self._sound_reopen(None)
-        elif self._snd_bad == 4 and self.cfg.hdmi_channels == "clip" and not self._snd_stereo_since:
+        elif self._snd_bad == 4 and self.cfg.hdmi_channels in ("clip", "5.1") and not self._snd_stereo_since:
             log.warning("HDMI sound still jammed: the display will not take the clip's "
                         "channels just now - stereo for %d s", self.SND_RETRY_51_S)
             self._snd_stereo_since = time.monotonic()
