@@ -65,6 +65,11 @@ class Mpv:
             f"--drm-draw-plane={self.cfg.drm_draw_plane}",
             f"--drm-drmprime-video-plane={self.cfg.drm_video_plane}",
             f"--drm-connector={self.cfg.drm_connector}",
+            # The HDMI mode itself: without it mpv takes the screen's
+            # preferred mode, and a Lynx-Tx's EDID prefers 1080p60, which its
+            # 25 frame input rejects as unstable (17 Dec 2026); the kernel's
+            # video= setting only sets the console.
+            *([f"--drm-mode={self.cfg.drm_mode}"] if self.cfg.drm_mode else []),
             "--fullscreen", "--no-osc", "--osd-level=0",
             "--no-input-default-bindings", "--input-vo-keyboard=no",
             "--input-terminal=no", "--really-quiet",
