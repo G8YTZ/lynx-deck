@@ -50,6 +50,7 @@ PAGE = r"""<!doctype html>
   .badge { color:#fff; font-weight:600; padding:10px 18px; border-radius:6px; font-size:15px;
            border:1px solid transparent; line-height:normal; display:inline-block; }
   .badge.vid { background:#304860; } .badge.snd { background:#404048; }
+  .badge.out { background:#1f5a3a; }
   .del:hover { color:var(--red); }
   /* Red tick boxes everywhere: browsers otherwise pick their own colour
      (white on Firefox for Mac, red on Firefox for Ubuntu). */
@@ -573,7 +574,8 @@ async function loadBadges() {
     const b = o.badges || {};
     document.getElementById('badges').innerHTML =
       (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
-      (b.sound ? `<span class="badge snd" title="The sound going out">${b.sound}</span>` : '');
+      (b.sound ? `<span class="badge snd" title="The clip's own sound (in)">IN ${b.sound}</span>` : '') +
+      (b.out ? `<span class="badge out" title="The sound going down the HDMI cable (out)">OUT ${b.out}</span>` : '');
   } catch (e) {}
 }
 

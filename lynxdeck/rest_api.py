@@ -107,6 +107,17 @@ def build_app(cfg, engine, deck_server=None, state=None):
             info["clip"] = {"name": clip.name, "kind": clip.kind,
                             "codec": clip.codec, "behaviour": clip.behaviour}
             info["badges"] = _badges(clip)
+            if cfg.output != "srt":
+                # In and out: the clip's own sound, and what really goes
+                # down the HDMI cable (mpv's own word for it, so a stereo
+                # fallback by the sound watchdog shows too).
+                try:
+                    p = await engine.player.get("audio-out-params") or {}
+                    n = int(p.get("channel-count") or 0)
+                except Exception:
+                    n = 0
+                if n:
+                    info["badges"]["out"] = "HDMI " + {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(n, f"{n}ch")
         return info
 
     def _badges(clip):
@@ -133,11 +144,6 @@ def build_app(cfg, engine, deck_server=None, state=None):
             video = (f"{ {'hevc': 'HEVC', 'h264': 'AVC', 'mpeg2video': 'MPEG2'}.get(clip.codec, clip.codec.upper())} "
                      f"{size(clip.height)}").strip()
         sound = snd(clip.acodec, clip.ach)
-        if sound and not srt:
-            # What actually goes down the HDMI cable, when it differs from
-            # the clip: a 5.1 clip in 2.0 mode is folded down to stereo.
-            if cfg.hdmi_channels not in ("5.1", "clip") and clip.ach > 2:
-                sound += " \u2192 HDMI 2.0"
         if srt:
             mode = engine.player._house_mode()
             if mode == "stereo":
