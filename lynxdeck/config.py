@@ -53,6 +53,11 @@ class Config:
     # output, and the channels could come back shuffled (centre from the
     # sub, 17 Dec 2026); one unbroken format gives it nothing to re-frame.
     hdmi_channels: str = "stereo"
+    # Lynx signalling: in 5.1 the HDMI sound stays a constant six channels,
+    # so the Deck tells the Tx each clip's own sound (5.1 or stereo) over the
+    # network: the Tx's switcher control port, such as
+    # http://192.168.40.100:8090 ("" = do not tell). 17 Dec 2026.
+    tx_signal: str = ""
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
     # watchdog

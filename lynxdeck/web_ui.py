@@ -156,6 +156,9 @@ PAGE = r"""<!doctype html>
           <option value="5.1">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
+      <tr id="r-set-txsignal"><th>Tell the Tx each clip's sound</th><td>
+        <input type="text" id="set-txSignal" size="30" placeholder="http://192.168.40.100:8090">
+        <span class="muted">(5.1 only: the Tx's switcher; it then sends 2.0 for stereo clips)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
@@ -441,6 +444,7 @@ async function loadSettings() {
   document.getElementById('set-output').dataset.was = s.output;
   document.getElementById('set-hdmiSound').value = s.hdmiSound === '5.1' ? '5.1' : 'stereo';
   document.getElementById('set-hdmiSound').dataset.was = s.hdmiSound;
+  document.getElementById('set-txSignal').value = s.txSignal || '';
   document.getElementById('set-srtUri').value = s.srtUri || '';
   const au = String(s.srtAudio || 'auto').toLowerCase();
   document.getElementById('set-srtAudio').value =
@@ -455,6 +459,7 @@ function showSrtRows() {
   document.getElementById('r-set-srt').style.display = srt ? '' : 'none';
   document.getElementById('r-set-srtaudio').style.display = srt ? '' : 'none';
   document.getElementById('r-set-hdmisound').style.display = srt ? 'none' : '';
+  document.getElementById('r-set-txsignal').style.display = srt ? 'none' : '';
 }
 
 async function saveSettings() {
@@ -481,6 +486,7 @@ async function saveSettings() {
     const r = await api('/settings', 'PUT', {
       output,
       hdmiSound: document.getElementById('set-hdmiSound').value,
+      txSignal: document.getElementById('set-txSignal').value.trim(),
       defaultClip: document.getElementById('set-defaultClip').value,
       defaultBehaviour: document.getElementById('set-defaultBehaviour').value,
       stillDuration: Number(document.getElementById('set-stillDuration').value),

@@ -27,6 +27,7 @@ EDITABLE = {
     "srtUri": ("srt_uri", str),
     "srtAudio": ("srt_audio", str),
     "hdmiSound": ("hdmi_channels", str),
+    "txSignal": ("tx_signal", str),
 }
 
 
@@ -102,6 +103,11 @@ class State:
                 typed = typed.strip().lower()
                 if typed not in ("stereo", "5.1", "clip"):
                     raise ValueError("hdmiSound must be stereo or 5.1")
+            if key == "txSignal":
+                typed = typed.strip().rstrip("/")
+                import re as _re
+                if typed and not _re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+:\d{1,5}", typed):
+                    raise ValueError("txSignal must be http://host:port (the Tx's switcher, port 8090), or empty")
             if key == "srtUri":
                 typed = typed.strip()
                 import re

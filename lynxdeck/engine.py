@@ -8,6 +8,9 @@ control protocol never waits on the player: every player call has a timeout,
 the command lock is never held indefinitely, and the watchdog runs outside it.
 """
 import asyncio
+import urllib.request
+import socket
+import json
 import re
 import contextlib
 import logging
@@ -51,6 +54,7 @@ class Engine:
         self._watchdog = None
         self._probe_failures = 0
         self._snd_bad = 0                # watchdog checks with the HDMI sound jammed
+        self._sig_fail = False           # last Lynx signal to the Tx failed
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -229,6 +233,7 @@ class Engine:
                                repeat=self._repeat_wanted(clip), play=play,
                                trim=(clip.trim_in, clip.trim_out))
         await self._apply_dog(clip)
+        self._spawn(self._signal_tx(clip, changed=True))   # tell the Tx at once
         # a clip needs a moment to start reporting; don't call that a stall
         self._grace_until = time.monotonic() + self.cfg.start_grace
         if resume > 1 and clip.kind == "video":
@@ -341,10 +346,41 @@ class Engine:
             except PlayerError:
                 pass          # the watchdog deals with a sick player
 
+    # ----- Lynx signalling: tell the Tx each clip's sound --------------------
+    # In 5.1 the HDMI sound is a constant six channels (changing the format
+    # knocked a Lynx-Tx's receiver over), so the stream cannot say whether a
+    # clip is 5.1 or stereo: the Deck tells the Tx, at each clip and every
+    # watchdog tick after (the Tx stops believing a source that goes quiet).
+    async def _signal_tx(self, clip=None, changed=False):
+        url = (self.cfg.tx_signal or "").strip().rstrip("/")
+        if not url or self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
+            return
+        clip = clip or self.library.get(self.clip_id)
+        ch = 6 if clip and clip.ach > 2 else 2
+        body = json.dumps({"lynx": 1, "type": "sound", "input": "cam", "channels": ch,
+                           "src": socket.gethostname(), "clip": clip.name if clip else "",
+                           "ttl": 6}).encode()
+
+        def post():
+            req = urllib.request.Request(url + "/sound", data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=1.5) as r:
+                return r.status
+        try:
+            await asyncio.to_thread(post)
+            if changed or self._sig_fail:
+                log.info("Told the Tx: %s is %s", clip.name if clip else "-", "5.1" if ch > 2 else "stereo")
+            self._sig_fail = False
+        except Exception as exc:
+            if not self._sig_fail:
+                log.warning("Could not tell the Tx the clip's sound (%s): %s", url, exc)
+            self._sig_fail = True
+
     async def _watch(self):
         """Prove the player is answering, and that playback is progressing."""
         while not self._closing:
             await asyncio.sleep(self.cfg.watchdog_interval)
+            await self._signal_tx()
             if self._closing or self._restart_lock.locked():
                 continue
             if time.monotonic() < self._grace_until or self.player.proc is None:
