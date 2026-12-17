@@ -39,6 +39,11 @@ class Config:
     # HDMI0 on the Pi 4. The 3.5mm jack is the ALSA default, so this must be set.
     audio_device: str = "alsa/sysdefault:CARD=vc4hdmi0"
     volume: int = 100
+    # HDMI sound: "stereo" (mpv's safe choice: every clip as two channels, as
+    # always) or "clip" (each clip at its own channel count: a 5.1 clip as
+    # six channels of PCM, a stereo one as two), for a Lynx-Tx or an AV
+    # receiver whose EDID accepts more than stereo (G8YTZ, 17 Dec 2026).
+    hdmi_channels: str = "stereo"
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
     # watchdog

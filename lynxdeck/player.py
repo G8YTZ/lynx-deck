@@ -70,6 +70,9 @@ class Mpv:
             "--input-terminal=no", "--really-quiet",
             "--image-display-duration=inf",     # stills hold until told otherwise
             f"--audio-device={self.cfg.audio_device}",
+            # "clip": each clip's own channels (5.1 as six), as far as the
+            # screen's EDID allows; otherwise mpv's safe stereo.
+            *(["--audio-channels=auto"] if self.cfg.hdmi_channels == "clip" else []),
             f"--volume={self.cfg.volume}",
             f"--audio-delay={self.cfg.audio_delay}",   # the Pi's picture runs behind
             "--audio-fallback-to-null=yes",     # silence must never stop the picture
