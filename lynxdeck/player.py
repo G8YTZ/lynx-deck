@@ -79,7 +79,10 @@ class Mpv:
             # screen's EDID allows; otherwise mpv's safe stereo.
             *(["--audio-channels=auto"] if self.cfg.hdmi_channels == "clip" else []),
             # "5.1": one constant HDMI sound format, never stopped (see config).
-            *(["--audio-channels=fl-fr-lfe-fc-bl-br", "--audio-samplerate=48000",
+            # 16-bit: 24-bit 5.1 into a Lynx-Tx came back with a channel
+            # missing after the receiver reset its audio; 16-bit held, and
+            # the AC-3 it becomes carries no more (17 Dec 2026).
+            *(["--audio-channels=fl-fr-lfe-fc-bl-br", "--audio-samplerate=48000", "--audio-format=s16",
                "--audio-stream-silence=yes", "--gapless-audio=yes"]
               if self.cfg.hdmi_channels == "5.1" else []),
             f"--volume={self.cfg.volume}",
