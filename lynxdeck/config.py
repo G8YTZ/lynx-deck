@@ -37,7 +37,12 @@ class Config:
     blank_source: str = "av://lavfi:color=c=black:s=1920x1080:r=25"
     poll_interval: float = 0.5      # how often to read the player's position
     # HDMI0 on the Pi 4. The 3.5mm jack is the ALSA default, so this must be set.
-    audio_device: str = "alsa/sysdefault:CARD=vc4hdmi0"
+    # The hdmi: device, not sysdefault: sysdefault (plug + softvol) did not
+    # always pass on HDMI's channel map, and then mpv guessed ALSA's generic
+    # 5.1 order, which is not HDMI's: 5.1 went round the room the wrong way
+    # (17 Dec 2026). hdmi: always gives fl-fr-lfe-fc-bl-br. The volume is
+    # mpv's own, so nothing is lost.
+    audio_device: str = "alsa/hdmi:CARD=vc4hdmi0,DEV=0"
     volume: int = 100
     # HDMI sound: "stereo" (mpv's safe choice: every clip as two channels, as
     # always) or "clip" (each clip at its own channel count: a 5.1 clip as
