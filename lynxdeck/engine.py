@@ -8,6 +8,7 @@ control protocol never waits on the player: every player call has a timeout,
 the command lock is never held indefinitely, and the watchdog runs outside it.
 """
 import asyncio
+import re
 import contextlib
 import logging
 import time
@@ -49,6 +50,8 @@ class Engine:
         self._poller = None
         self._watchdog = None
         self._probe_failures = 0
+        self._snd_bad = 0                # watchdog checks with the HDMI sound jammed
+        self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
         self._grace_until = 0.0
@@ -370,6 +373,62 @@ class Engine:
                     await self._restart_player("playback stalled")
             else:
                 self._mark_progress()
+            await self._check_sound(playing_video)
+
+    # ----- the HDMI sound, watched (G8YTZ, 17 Dec 2026) --------------------
+    # When the HDMI link changes under it (the display restarting, or its
+    # EDID being changed), the Pi's sound output can jam: ALSA sits in XRUN,
+    # mpv carries on "playing" and nothing reaches the display, for good.
+    # The kernel's reason is often "Not able to map channels to speakers":
+    # its copy of the display's speakers is stale, so it refuses 5.1. First
+    # reopen the sound; if 5.1 is still refused, stereo (which always maps),
+    # and try 5.1 again every few minutes.
+    SND_RETRY_51_S = 300
+
+    def _sound_state(self):
+        m = re.search(r"CARD=([\w-]+)", self.cfg.audio_device)
+        if not m:
+            return None
+        try:
+            with open(f"/proc/asound/{m.group(1)}/pcm0p/sub0/status") as f:
+                line = f.readline()
+        except OSError:
+            return None
+        return line.split(":", 1)[1].strip() if line.startswith("state:") else "closed"
+
+    async def _check_sound(self, playing_video):
+        if not playing_video:
+            self._snd_bad = 0
+            return
+        state = self._sound_state()
+        if state in (None, "RUNNING", "closed"):
+            self._snd_bad = 0
+            if (self._snd_stereo_since and
+                    time.monotonic() - self._snd_stereo_since > self.SND_RETRY_51_S):
+                log.info("HDMI sound: trying the clip's own channels again")
+                self._snd_stereo_since = None
+                await self._sound_reopen("auto")
+            return
+        self._snd_bad += 1
+        if self._snd_bad == 2:
+            log.warning("HDMI sound jammed (%s): reopening it", state)
+            await self._sound_reopen(None)
+        elif self._snd_bad == 4 and self.cfg.hdmi_channels == "clip" and not self._snd_stereo_since:
+            log.warning("HDMI sound still jammed: the display will not take the clip's "
+                        "channels just now - stereo for %d s", self.SND_RETRY_51_S)
+            self._snd_stereo_since = time.monotonic()
+            await self._sound_reopen("stereo")
+        elif self._snd_bad == 8:
+            self._snd_bad = 0
+            await self._restart_player("HDMI sound jammed")
+
+    async def _sound_reopen(self, channels):
+        try:
+            if channels:
+                await self.player.set("audio-channels", channels)
+            await self.player.command("ao-reload")
+        except PlayerError as exc:
+            log.warning("HDMI sound reopen failed: %s", exc)
 
     async def _restart_player(self, reason):
         """Rebuild the player and put the transport back where it was."""
