@@ -133,6 +133,11 @@ def build_app(cfg, engine, deck_server=None, state=None):
             video = (f"{ {'hevc': 'HEVC', 'h264': 'AVC', 'mpeg2video': 'MPEG2'}.get(clip.codec, clip.codec.upper())} "
                      f"{size(clip.height)}").strip()
         sound = snd(clip.acodec, clip.ach)
+        if sound and not srt:
+            # What actually goes down the HDMI cable, when it differs from
+            # the clip: a 5.1 clip in 2.0 mode is folded down to stereo.
+            if cfg.hdmi_channels not in ("5.1", "clip") and clip.ach > 2:
+                sound += " \u2192 HDMI 2.0"
         if srt:
             mode = engine.player._house_mode()
             if mode == "stereo":
@@ -181,6 +186,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
             raise HTTPException(503, "settings unavailable")
         was_uri, was_audio = cfg.srt_uri, str(getattr(cfg, "srt_audio", "stereo"))
         was_output = cfg.output
+        was_hdmi = str(cfg.hdmi_channels)
         try:
             applied = state.save(body)
         except ValueError as exc:
@@ -202,6 +208,13 @@ def build_app(cfg, engine, deck_server=None, state=None):
         if "audioDelay" in applied:
             await engine.player.audio_delay()
         log.info("Settings changed: %s", applied)
+        if applied.get("hdmiSound", was_hdmi) != was_hdmi and cfg.output != "srt":
+            # mpv's sound is set at its start: restart the Deck to change it
+            log.warning("HDMI sound %s -> %s: restarting the Deck", was_hdmi, cfg.hdmi_channels)
+            asyncio.get_running_loop().call_later(
+                1, lambda: subprocess.Popen(
+                    ["sudo", "/usr/bin/systemctl", "restart", "lynx-deck"]))
+            return {**state.current(), "restarting": True}
         if applied.get("output", was_output) != was_output:
             # the player is chosen at start-up: restart the Deck to swap it
             log.warning("Output %s -> %s: restarting the Deck", was_output, cfg.output)

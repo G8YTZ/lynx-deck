@@ -149,6 +149,12 @@ PAGE = r"""<!doctype html>
           <option value="srt">SRT to a Lynx-Tx (the Tx draws the DOG and clock)</option>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
+      <tr id="r-set-hdmisound"><th>HDMI sound</th><td>
+        <select id="set-hdmiSound">
+          <option value="stereo">2.0 - every clip as stereo (an ATEM, most transmitters)</option>
+          <option value="5.1">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
+        </select>
+        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
@@ -432,6 +438,8 @@ async function loadSettings() {
   document.getElementById('set-clockSecond').value = s.clockSecond;
   document.getElementById('set-output').value = s.output === 'srt' ? 'srt' : 'hdmi';
   document.getElementById('set-output').dataset.was = s.output;
+  document.getElementById('set-hdmiSound').value = s.hdmiSound === '5.1' ? '5.1' : 'stereo';
+  document.getElementById('set-hdmiSound').dataset.was = s.hdmiSound;
   document.getElementById('set-srtUri').value = s.srtUri || '';
   const au = String(s.srtAudio || 'auto').toLowerCase();
   document.getElementById('set-srtAudio').value =
@@ -445,6 +453,7 @@ function showSrtRows() {
   const srt = document.getElementById('set-output').value === 'srt';
   document.getElementById('r-set-srt').style.display = srt ? '' : 'none';
   document.getElementById('r-set-srtaudio').style.display = srt ? '' : 'none';
+  document.getElementById('r-set-hdmisound').style.display = srt ? 'none' : '';
 }
 
 async function saveSettings() {
@@ -456,9 +465,16 @@ async function saveSettings() {
       'It restarts, so the picture goes for a few seconds.')) {
     msg.textContent = ''; return;
   }
+  const hs = document.getElementById('set-hdmiSound');
+  if (output === was && hs.value !== hs.dataset.was && !confirm(
+      `HDMI sound to ${hs.value === '5.1' ? '5.1' : '2.0'}? ` +
+      'The Deck restarts, so the picture goes for a few seconds.')) {
+    msg.textContent = ''; return;
+  }
   try {
     const r = await api('/settings', 'PUT', {
       output,
+      hdmiSound: document.getElementById('set-hdmiSound').value,
       defaultClip: document.getElementById('set-defaultClip').value,
       defaultBehaviour: document.getElementById('set-defaultBehaviour').value,
       stillDuration: Number(document.getElementById('set-stillDuration').value),
@@ -471,7 +487,7 @@ async function saveSettings() {
              srtAudio: document.getElementById('set-srtAudio').value} : {}),
     });
     if (r && r.restarting) {
-      msg.textContent = `Saved. Restarting on ${output.toUpperCase()}...`;
+      msg.textContent = 'Saved. Restarting...';
       setTimeout(() => location.reload(), 8000);
       return;
     }

@@ -26,6 +26,7 @@ EDITABLE = {
     "output": ("output", str),
     "srtUri": ("srt_uri", str),
     "srtAudio": ("srt_audio", str),
+    "hdmiSound": ("hdmi_channels", str),
 }
 
 
@@ -97,6 +98,10 @@ class State:
                 typed = typed.strip().lower()
                 if typed not in ("auto", "stereo", "5.1", "copy"):
                     raise ValueError("srtAudio must be auto, stereo, 5.1 or copy")
+            if key == "hdmiSound":
+                typed = typed.strip().lower()
+                if typed not in ("stereo", "5.1", "clip"):
+                    raise ValueError("hdmiSound must be stereo or 5.1")
             if key == "srtUri":
                 typed = typed.strip()
                 import re
