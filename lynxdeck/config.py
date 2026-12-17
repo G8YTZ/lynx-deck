@@ -44,14 +44,12 @@ class Config:
     # mpv's own, so nothing is lost.
     audio_device: str = "alsa/hdmi:CARD=vc4hdmi0,DEV=0"
     volume: int = 100
-    # HDMI sound: "stereo" (mpv's safe choice: every clip as two channels, as
-    # always), "5.1" (always six channels, 48 kHz, never stopping: a 5.1
-    # clip fills all six, a stereo one front left and right with the rest
-    # at exact silence, and silence between clips and on stills), or
-    # "clip" (each clip at its own channel count). For a Lynx-Tx use "5.1":
-    # each change of format or stop made its HDMI receiver re-frame its
-    # output, and the channels could come back shuffled (centre from the
-    # sub, 17 Dec 2026); one unbroken format gives it nothing to re-frame.
+    # HDMI sound: "stereo" (every clip as two channels: an ATEM and most
+    # transmitters take stereo only) or "5.1" (each clip at its own channel
+    # count, 16-bit 48 kHz, through the hdmi: device: a 5.1 clip as six, a
+    # stereo one as two). The HDMI audio infoframe then says which, and a
+    # Lynx-Tx in 5.1 mode switches AC-3 5.1/2.0 on that signal (G8YTZ, 17
+    # Dec 2026). "clip" is the older form of 5.1, without the fixed format.
     hdmi_channels: str = "stereo"
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
