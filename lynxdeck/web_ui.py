@@ -466,11 +466,16 @@ async function saveSettings() {
       'It restarts, so the picture goes for a few seconds.')) {
     msg.textContent = ''; return;
   }
+  // HDMI sound restarts the Deck: ask, and if the answer is no, save the
+  // rest and keep HDMI sound as it was (a no here used to drop the whole
+  // save without a word, the sound delay with it: 17 Dec 2026).
   const hs = document.getElementById('set-hdmiSound');
-  if (output === was && hs.value !== hs.dataset.was && !confirm(
+  let keptHdmi = false;
+  if (output === was && hs.dataset.was && hs.value !== hs.dataset.was && !confirm(
       `HDMI sound to ${hs.value === '5.1' ? '5.1' : '2.0'}? ` +
       'The Deck restarts, so the picture goes for a few seconds.')) {
-    msg.textContent = ''; return;
+    hs.value = hs.dataset.was === '5.1' ? '5.1' : 'stereo';
+    keptHdmi = true;
   }
   try {
     const r = await api('/settings', 'PUT', {
@@ -492,8 +497,9 @@ async function saveSettings() {
       setTimeout(() => location.reload(), 8000);
       return;
     }
-    msg.textContent = 'Saved.';
-    setTimeout(() => msg.textContent = '', 3000);
+    msg.textContent = keptHdmi ? 'Saved (HDMI sound left as it was).' : 'Saved.';
+    hs.dataset.was = r && r.hdmiSound ? r.hdmiSound : hs.dataset.was;
+    setTimeout(() => msg.textContent = '', 4000);
   } catch (e) { msg.textContent = 'Failed: ' + e.message; }
 }
 
