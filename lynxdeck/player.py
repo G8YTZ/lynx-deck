@@ -82,11 +82,8 @@ class Mpv:
             # 16-bit: 24-bit 5.1 into a Lynx-Tx came back with a channel
             # missing after the receiver reset its audio; 16-bit held, and
             # the AC-3 it becomes carries no more (17 Dec 2026).
-            # Each clip at its own channel count (stereo as 2, 5.1 as 6), so
-            # the HDMI audio infoframe says which: a Lynx-Tx switches AC-3
-            # 2.0/5.1 on that signal, not by listening (17 Dec 2026).
-            *(["--audio-channels=fl-fr-lfe-fc-bl-br,stereo", "--audio-samplerate=48000", "--audio-format=s16",
-               "--audio-stream-silence=yes", "--gapless-audio=no"]   # reopen at a new channel count
+            *(["--audio-channels=fl-fr-lfe-fc-bl-br", "--audio-samplerate=48000", "--audio-format=s16",
+               "--audio-stream-silence=yes", "--gapless-audio=yes"]
               if self.cfg.hdmi_channels == "5.1" else []),
             f"--volume={self.cfg.volume}",
             f"--audio-delay={self.cfg.audio_delay}",   # the Pi's picture runs behind

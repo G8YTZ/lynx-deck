@@ -153,7 +153,7 @@ PAGE = r"""<!doctype html>
       <tr id="r-set-hdmisound"><th>HDMI sound</th><td>
         <select id="set-hdmiSound">
           <option value="stereo">2.0 - every clip as stereo (an ATEM, most transmitters)</option>
-          <option value="5.1">5.1 - each clip as it is: 5.1 as six channels, stereo as two (a Lynx-Tx in 5.1 mode)</option>
+          <option value="5.1">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>

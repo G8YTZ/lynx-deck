@@ -407,7 +407,7 @@ class Engine:
                     time.monotonic() - self._snd_stereo_since > self.SND_RETRY_51_S):
                 log.info("HDMI sound: trying the clip's own channels again")
                 self._snd_stereo_since = None
-                await self._sound_reopen("fl-fr-lfe-fc-bl-br,stereo" if self.cfg.hdmi_channels == "5.1" else "auto")
+                await self._sound_reopen("fl-fr-lfe-fc-bl-br" if self.cfg.hdmi_channels == "5.1" else "auto")
             return
         self._snd_bad += 1
         if self._snd_bad == 2:
