@@ -159,8 +159,8 @@ PAGE = r"""<!doctype html>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-txsignal"><th>Tx address</th><td>
-        <input type="text" id="set-txSignal" size="20" placeholder="blank: found on the HDMI cable">
-        <span class="muted">(leave blank to find the Lynx-Tx on the HDMI cable, or type its IP address; in 5.1 the Deck tells it each clip's sound, so stereo clips go out 2.0)</span></td></tr>
+        <input type="text" id="set-txSignal" size="22" placeholder="automatic">
+        <span class="muted">(leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into; or type the Tx's IP address)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
