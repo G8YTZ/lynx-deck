@@ -206,9 +206,6 @@ PAGE = r"""<!doctype html>
     <div class="row" style="margin-top:12px">
       <button onclick="saveSettings()">Save settings</button>
       <span class="muted" id="setmsg"></span>
-      <div id="setask" style="display:none;margin-top:8px">
-        <span id="setask-q"></span>
-        <button id="setask-yes">Yes</button> <button id="setask-no">No</button></div>
     </div>
   </div>
 
@@ -307,7 +304,7 @@ async function loadDog() {
   prev.style.display = 'block';
 }
 async function delDog() {
-  if (!confirm('Remove the DOG? Nothing will carry one until another is uploaded.')) return;
+  if (!(await askOnPage('Remove the DOG? Nothing will carry one until another is uploaded.'))) return;
   await api('/dog', 'DELETE');
   loadDog();
 }
@@ -349,7 +346,7 @@ async function checkUpdate() {
 }
 
 async function doUpdate() {
-  if (!confirm('Update and restart the deck? Playback stops briefly.')) return;
+  if (!(await askOnPage('Update and restart the deck? Playback stops briefly.'))) return;
   const info = document.getElementById('updinfo');
   info.textContent = 'Updating...';
   try {
@@ -431,7 +428,7 @@ async function loadStatus() {
 
 async function toggleWifi() {
   const on = document.getElementById('wifibtn').dataset.enable === '1';
-  if (!on && !confirm('Disable Wi-Fi? Only do this if the deck is on Ethernet.')) return;
+  if (!on && !(await askOnPage('Disable Wi-Fi? Only do this if the deck is on Ethernet.'))) return;
   try { await api('/system/wifi', 'POST', {enabled: on}); }
   catch (e) { alert(e.message); }
   loadStatus();
@@ -475,15 +472,16 @@ function showSrtRows() {
 
 // A question on the page itself, not a browser pop-up: a browser can block
 // pop-ups after a few from one page, and a blocked one counted as No, so a
-// change to Automatic was quietly not saved (G8YTZ, 18 Dec 2026).
+// change to Automatic was quietly not saved (G8YTZ, 18 Dec 2026). Every
+// question on this page asks this way.
 function askOnPage(q) {
   return new Promise(resolve => {
-    const box = document.getElementById('setask');
-    document.getElementById('setask-q').textContent = q + ' ';
+    const box = document.getElementById('askbox');
+    document.getElementById('askbox-q').textContent = q;
     box.style.display = '';
     const done = v => { box.style.display = 'none'; resolve(v); };
-    document.getElementById('setask-yes').onclick = () => done(true);
-    document.getElementById('setask-no').onclick = () => done(false);
+    document.getElementById('askbox-yes').onclick = () => done(true);
+    document.getElementById('askbox-no').onclick = () => done(false);
   });
 }
 
@@ -567,7 +565,7 @@ async function makeFace() {
 }
 
 async function delClockSound(slot) {
-  if (!confirm('Remove the ' + slot + '?')) return;
+  if (!(await askOnPage('Remove the ' + slot + '?'))) return;
   await api('/clock/sound/' + slot, 'DELETE');
   loadClock();
 }
@@ -595,11 +593,11 @@ async function uploadClockSounds(files) {
 }
 
 async function reboot() {
-  if (confirm('Reboot the deck now?')) await api('/system/reboot', 'POST');
+  if (await askOnPage('Reboot the deck now?')) await api('/system/reboot', 'POST');
 }
 
 async function shutdown() {
-  if (!confirm('Shut the deck down? It will need the power cycling to start again.')) return;
+  if (!(await askOnPage('Shut the deck down? It will need the power cycling to start again.'))) return;
   await api('/system/shutdown', 'POST');
   document.getElementById('updinfo').textContent =
     'Shutting down. Wait for the activity light to stop before removing power.';
@@ -704,7 +702,7 @@ async function loadClips() {
 }
 
 async function del(name) {
-  if (!confirm('Delete ' + name + '?')) return;
+  if (!(await askOnPage('Delete ' + name + '?'))) return;
   await api('/media/' + encodeURIComponent(name), 'DELETE');
   loadClips();
 }
@@ -776,6 +774,10 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(loadBadges, 5000);
 })();
 </script>
+<div id="askbox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000">
+  <div style="max-width:460px;margin:20vh auto;background:#222;border:1px solid #555;border-radius:8px;padding:18px">
+    <div id="askbox-q" style="margin-bottom:14px"></div>
+    <button id="askbox-yes">Yes</button> <button id="askbox-no">No</button></div></div>
 </body>
 </html>
 """
