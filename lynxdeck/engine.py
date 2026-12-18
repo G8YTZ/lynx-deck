@@ -79,6 +79,8 @@ class Engine:
         self._find_why = ""
         self._typed_url = ""
         self._sink_next = 0.0
+        self._sink_seen = 0              # checks running with the sink changed
+        self._ao_null = 0                # checks running with no sound device
         self.tx_silent_s = None          # the Tx's report: seconds of pure silence it has heard
         self._snd_kick_at = -1e9         # when the clip's sound was last re-selected
         self._silence_noted = -1e9       # when long silence was last logged
@@ -451,6 +453,39 @@ class Engine:
                 log.warning("Could not tell the Tx the clip's sound (%s): %s", url, exc)
             self._sig_fail = True
 
+    async def _check_ao(self):
+        """The player's sound device must be open. With
+        --audio-fallback-to-null (so the picture never stops for want of
+        sound), a failed open leaves it on the null device: playing on,
+        sending the sound nowhere, the HDMI sound closed. 18 Dec 2026: after
+        a restart while the HDMI sink was changing, every clip silent until
+        the clock's pips re-opened the device. Judged by the player's state
+        only. Re-open (ao-reload), then re-select the track; every 5 s."""
+        if self.cfg.output == "srt" or self.player.proc is None or self._restart_lock.locked():
+            self._ao_null = 0
+            return
+        ao = await self.player.get("current-ao")
+        if ao != "null":
+            if self._ao_null:
+                log.info("HDMI sound: the sound device is open again (%s)", ao)
+            self._ao_null = 0
+            return
+        self._ao_null += 1
+        if self._ao_null == 1:
+            log.warning("HDMI sound: the player has no sound device (null): re-opening it")
+        try:
+            if self._ao_null % 2:
+                await self.player.command("ao-reload")
+            else:
+                aid = await self.player.get("aid")
+                await self.player.set("aid", "no")
+                await asyncio.sleep(0.2)
+                await self.player.set("aid", aid if aid not in (None, False, "no") else "auto")
+        except PlayerError as exc:
+            log.warning("HDMI sound: re-open failed (%s)", exc)
+        if self._ao_null == 10:
+            await self._restart_player("the HDMI sound device would not open")
+
     async def _check_sink(self):
         """5.1 set: follow the sink. A stereo-only box plugged in (or a stale
         EDID) and the Deck goes to stereo; the 5.1 sink back, and it returns
@@ -466,10 +501,22 @@ class Engine:
         if not info["valid"]:
             return
         want = sink.takes_51(info)
-        if want != getattr(self.player, "hdmi51", want):
+        if want == getattr(self.player, "hdmi51", want):
+            self._sink_seen = 0
+            return
+        # A change must hold for three checks (about 30 s; see below): while a Lynx-Tx
+        # rewrites its EDID (clear, pause, set) the Pi can read the ROCK's
+        # stereo default in between; going to stereo on that and back a
+        # minute later changed the HDMI sound twice, and the second restart
+        # met a closed sound device (18 Dec 2026).
+        # To stereo waits longer (about 60 s): the stale stereo reading lasted
+        # a minute that morning, and a running six-channel feed carries on.
+        self._sink_seen += 1
+        if self._sink_seen >= (3 if want else 6):
+            self._sink_seen = 0
             await self._restart_player(
-                f"the HDMI sink ({info['name'] or 'unnamed'}) now takes "
-                + ("5.1: back to 5.1" if want else "stereo only: going to stereo"))
+                    f"the HDMI sink ({info['name'] or 'unnamed'}) now takes "
+                    + ("5.1: back to 5.1" if want else "stereo only: going to stereo"))
 
     async def _watch(self):
         """Prove the player is answering, and that playback is progressing."""
@@ -477,6 +524,7 @@ class Engine:
             await asyncio.sleep(self.cfg.watchdog_interval)
             await self._signal_tx()
             await self._check_sink()
+            await self._check_ao()
             if self._closing or self._restart_lock.locked():
                 continue
             if time.monotonic() < self._grace_until or self.player.proc is None:
