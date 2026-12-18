@@ -42,12 +42,20 @@ def apply(server: str):
         return
     if not hp:
         return
+    # A name is looked up once, here, never per line: a slow or broken DNS
+    # can never hold up the Deck's logging (fire and forget, UDP).
+    try:
+        hp = socket.getaddrinfo(hp[0], hp[1], type=socket.SOCK_DGRAM)[0][4][:2]
+    except OSError as exc:
+        log.warning("Syslog: cannot find %s (%s): not sending", server.strip(), exc)
+        return
     h = logging.handlers.SysLogHandler(address=hp, facility=logging.handlers.SysLogHandler.LOG_USER,
                                        socktype=socket.SOCK_DGRAM)
     h.ident = "lynx-deck: "
     h.append_nul = False
     h.setFormatter(logging.Formatter(f"{socket.gethostname()} %(levelname)s %(name)s: %(message)s"))
     h.addFilter(lambda r: not (r.name.startswith("uvicorn.access") and r.levelno < logging.WARNING))
+    h.handleError = lambda record: None      # a lost packet is never an error here
     root.addHandler(h)
     _handler = h
     log.info("Syslog: logging to %s from %s", server.strip(), socket.gethostname())
