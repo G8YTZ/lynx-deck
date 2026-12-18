@@ -35,6 +35,16 @@ If the Deck feeds a Lynx-Tx, update the Tx too and run its installer once (see t
 2. **Sound device watchdog:** If the player ever falls back to no sound device, the Deck reopens it within seconds.
 3. Nothing is ever judged from the sound itself: a clip that opens with a minute of silence (the Morse course's title cards) plays untouched.
 
+### Boot screen
+
+**LYNX DECK, loading,** in the station clock's Deco gold, instead of kernel text, from early in the boot until the player takes over, and again for a moment whenever the player restarts. A caption says what is happening: **Plain** ("Waiting for the screen or transmitter to say what it takes"), or **Retro**, a 1950s public information film, in jest ("Warming the valves. Please do not adjust your set."). Choose in Settings, Boot screen captions.
+
+A new install sets it up. On an existing Deck, run once, then restart:
+
+    cd ~/lynx-deck && ./scripts/setup_splash.sh
+
+It moves the kernel's text off the screen, turns off the Pi's rainbow square and the login prompt on the screen (log in at the console with Ctrl+Alt+F2), keeping backups of `cmdline.txt` and `config.txt` as `.lynx-bak`. The script's header says how to undo it.
+
 ### Logging
 
 **Syslog server (Settings):** An address, or `address:port` if not 514; empty is off (the default). The Deck's log goes there as it happens, over UDP, shown on the server as the Deck's name: nothing kept on the SD card, nothing to install, and a server that is unreachable has no effect on the Deck. A Synology's Log Center takes it (Log Receiving, BSD format, UDP 514).

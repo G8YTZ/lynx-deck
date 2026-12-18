@@ -103,6 +103,12 @@ else
 fi
 echo
 
+# --- the boot screen: LYNX DECK, loading, instead of kernel text ------------
+if bash "$REPO/scripts/setup_splash.sh"; then :; else
+  echo "WARNING: could not set up the boot screen; the Deck works without it."
+fi
+echo
+
 if ! grep -q 'video=HDMI' /boot/firmware/cmdline.txt 2>/dev/null; then
   echo "NOTE: no HDMI mode is set at boot, so the monitor's own preference"
   echo "      wins - usually 60 Hz. For a 1080p25 or 1080p50 plant, add the"

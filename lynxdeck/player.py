@@ -25,6 +25,7 @@ import logging
 import time
 
 from . import sink
+from . import splash
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -109,7 +110,13 @@ class Mpv:
         if sock.exists():
             sock.unlink()
         await self._sweep_strays()
+        style = getattr(self.cfg, "boot_captions", "plain")
+        restart = getattr(self, "_started_once", False)
+        await asyncio.to_thread(splash.show_stage, "restart" if restart else "sink", style)
         await self._wait_for_sink()
+        if not restart:
+            await asyncio.to_thread(splash.show_stage, "start", style)
+        self._started_once = True
         log.info("Starting mpv (%s, hwdec=%s)", self.cfg.drm_connector, self.cfg.hwdec)
         self.proc = await asyncio.create_subprocess_exec(
             *self.build_args(), stdin=asyncio.subprocess.DEVNULL)
