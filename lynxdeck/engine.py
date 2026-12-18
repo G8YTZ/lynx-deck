@@ -81,6 +81,7 @@ class Engine:
         self._sink_next = 0.0
         self.tx_silent_s = None          # the Tx's report: seconds of pure silence it has heard
         self._snd_kick_at = -1e9         # when the clip's sound was last re-selected
+        self._silence_noted = -1e9       # when long silence was last logged
         self._apts = (None, 0.0)         # (audio-pts, when) to see the sound moving
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
@@ -531,9 +532,13 @@ class Engine:
         """The player can go on sending its silence while a clip with sound
         plays (18 Dec 2026: silence on every channel of every clip, device
         RUNNING, unmuted, until the station clock's pips re-selected a sound
-        track). Seen two ways: the clip's sound not moving (audio-pts), or
-        the Tx hearing pure digital silence for 15 s. Cure, as the pips did:
-        re-select the clip's sound track. At most once a minute."""
+        track). Judged only by the player's own state: the clip's sound not
+        moving (audio-pts). Never by what is heard: a clip may open with a
+        minute of silence (the Morse course's still title cards), and
+        judging sound by its content is a VOX. Cure, as the pips did:
+        re-select the clip's sound track. At most once a minute. The Tx's
+        report of long silence is only logged, with the player's state, to
+        find the cause."""
         clip = self.library.get(self.clip_id)
         if not clip or clip.ach <= 0 or self.status != "play":
             self._apts = (None, 0.0)
@@ -551,9 +556,13 @@ class Engine:
                 self._apts = (apts, now)
         else:
             self._apts = (apts, 0.0)
-        if why is None and (self.tx_silent_s or 0) >= 15:
-            why = f"the Tx has heard only silence for {self.tx_silent_s:.0f} s"
         if why is None:
+            if (self.tx_silent_s or 0) >= 30 and now - self._silence_noted > 300:
+                self._silence_noted = now
+                log.info("HDMI sound: the Tx has heard only silence for %.0f s (track %s, %s, "
+                         "audio-pts %s): fine if the clip is silent here; no action",
+                         self.tx_silent_s, await self.player.get("aid"),
+                         await self.player.get("audio-params"), apts)
             return
         self._snd_kick_at, self._apts = now, (None, 0.0)
         try:
