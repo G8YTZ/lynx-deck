@@ -109,15 +109,6 @@ if bash "$REPO/scripts/setup_splash.sh"; then :; else
 fi
 echo
 
-if ! grep -q 'video=HDMI' /boot/firmware/cmdline.txt 2>/dev/null; then
-  echo "NOTE: no HDMI mode is set at boot, so the monitor's own preference"
-  echo "      wins - usually 60 Hz. For a 1080p25 or 1080p50 plant, add the"
-  echo "      matching line to /boot/firmware/cmdline.txt (one line) and reboot:"
-  echo
-  echo "  sudo sed -i '1 s/\$/ video=HDMI-A-1:1920x1080@50e/' /boot/firmware/cmdline.txt"
-  echo
-fi
-
 sleep 2
 systemctl --no-pager status lynx-deck | head -6
 echo

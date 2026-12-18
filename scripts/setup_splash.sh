@@ -5,6 +5,10 @@
 #  - lynx-deck-splash.service draws the screen early in the boot
 #  - the kernel's text goes to tty3, quietly, with no logo and no cursor
 #  - the Pi's rainbow square is turned off
+#  - the kernel starts the HDMI output in the player's own mode (drm_mode in
+#    config/lynx_deck.yaml), so the player starting changes nothing on the
+#    cable: a mode change then let a Lynx-Tx put the boot screen on air and
+#    then lose it, and once locked up its ROCK (18 Dec 2026)
 #  - no login prompt on the screen (log in at the console with Ctrl+Alt+F2)
 #
 # Takes effect at the next restart. To undo: restore the .lynx-bak copies of
@@ -40,6 +44,12 @@ if [ -f "$CMD" ]; then
   line=$(head -1 "$CMD")
   new="$line"
   new=$(echo "$new" | sed -E 's/(^| )console=tty1( |$)/\1console=tty3\2/')
+  # one HDMI mode from the kernel's start to play-out: the player's own
+  mode=$(grep -E '^drm_mode:' "$REPO/config/lynx_deck.yaml" 2>/dev/null | head -1 \
+         | sed -E 's/^drm_mode:[[:space:]]*//; s/[[:space:]]*(#.*)?$//; s/["'"'"']//g')
+  [ -n "$mode" ] || mode=1920x1080@50
+  new=$(echo "$new" | sed -E 's/(^| )video=HDMI-A-1:[^ ]*//g')
+  new="$new video=HDMI-A-1:${mode}e"
   for p in quiet loglevel=0 logo.nologo vt.global_cursor_default=0 consoleblank=0; do
     key=${p%%=*}
     echo " $new " | grep -qE " ${key}(=| )" || new="$new $p"
@@ -47,7 +57,7 @@ if [ -f "$CMD" ]; then
   if [ "$new" != "$line" ]; then
     sudo cp -n "$CMD" "$CMD.lynx-bak"
     echo "$new" | sudo tee "$CMD" >/dev/null
-    echo "  kernel text moved off the screen ($CMD; backup $CMD.lynx-bak)"
+    echo "  kernel text moved off the screen, HDMI mode $mode from the start ($CMD; backup $CMD.lynx-bak)"
   fi
 fi
 
