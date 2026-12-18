@@ -155,9 +155,10 @@ PAGE = r"""<!doctype html>
       <tr id="r-set-hdmisound"><th>HDMI sound</th><td>
         <select id="set-hdmiSound">
           <option value="stereo">2.0 - every clip as stereo (an ATEM, most transmitters)</option>
-          <option value="5.1">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
+          <option value="5.1" id="opt-51">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
         </select>
-        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
+        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span>
+        <div id="sinkinfo" class="muted" style="margin-top:4px"></div></td></tr>
       <tr id="r-set-txsignal"><th>Tx address</th><td>
         <input type="text" id="set-txSignal" size="22" placeholder="automatic">
         <span class="muted">(leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into; or type the Tx's IP address)</span>
@@ -589,6 +590,21 @@ async function loadBadges() {
     const b = o.badges || {};
     const t = o.tx || {}, clean = v => String(v || '').replace(/[^A-Za-z0-9.:\/ ()'-]/g, '');
     const host = clean((t.url || '').replace(/^https?:\/\//, '').replace(/:8090$/, ''));
+    // What the box on the HDMI cable takes: 5.1 greyed out if stereo only
+    if (o.sink) {
+      const k = o.sink, nm = clean(k.name) || 'the device on the HDMI cable';
+      const stereoOnly = k.valid && k.max_ch < 6;
+      const opt = document.getElementById('opt-51'), sel = document.getElementById('set-hdmiSound');
+      opt.disabled = stereoOnly && sel.dataset.was !== '5.1';
+      opt.textContent = stereoOnly ? `5.1 - not available: ${nm} takes stereo only`
+                                   : '5.1 - always six channels (a Lynx-Tx in 5.1 mode)';
+      document.getElementById('sinkinfo').innerHTML =
+        !k.valid ? 'Nothing on the HDMI cable has said what sound it takes.'
+        : stereoOnly ? (sel.dataset.was === '5.1'
+            ? `<span style="color:#e5a54b">&#9888; Sending 2.0: ${nm} takes stereo only (back to 5.1 by itself when a 5.1 device is plugged in)</span>`
+            : `${nm} takes stereo only.`)
+        : `<span style="color:#4caf50">&#10003; ${nm} takes up to ${k.max_ch} channels${o.hdmi51 ? ': sending 5.1' : ''}</span>`;
+    }
     document.getElementById('txfound').innerHTML =
       !t.active ? 'Only used with HDMI sound set to 5.1.'
       : t.how === 'found' ? `<span style="color:#4caf50">&#10003; Found <b>${clean(t.name)}</b> on the HDMI cable, at ${host}</span>`

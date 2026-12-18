@@ -19,6 +19,7 @@ import time
 from . import dog
 from .player import Mpv, PlayerError, PlayerTimeout
 from . import txfind
+from . import sink
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ class Engine:
         self._finding = False
         self._find_why = ""
         self._typed_url = ""
+        self._sink_next = 0.0
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -405,7 +407,7 @@ class Engine:
         return url
 
     async def _signal_tx(self, clip=None, changed=False):
-        if self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
+        if self.cfg.output == "srt" or not getattr(self.player, "hdmi51", False):
             self.sig_state = ""
             return
         url = await self._tx_url()
@@ -438,11 +440,32 @@ class Engine:
                 log.warning("Could not tell the Tx the clip's sound (%s): %s", url, exc)
             self._sig_fail = True
 
+    async def _check_sink(self):
+        """5.1 set: follow the sink. A stereo-only box plugged in (or a stale
+        EDID) and the Deck goes to stereo; the 5.1 sink back, and it returns
+        to 5.1. A brief restart of the player, only at a real change; an
+        unreadable ELD (mid hot-plug) changes nothing."""
+        if self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1" or self.player.proc is None:
+            return
+        now = time.monotonic()
+        if now < self._sink_next or self._restart_lock.locked():
+            return
+        self._sink_next = now + 10
+        info = await asyncio.to_thread(sink.hdmi_sink)
+        if not info["valid"]:
+            return
+        want = sink.takes_51(info)
+        if want != getattr(self.player, "hdmi51", want):
+            await self._restart_player(
+                f"the HDMI sink ({info['name'] or 'unnamed'}) now takes "
+                + ("5.1: back to 5.1" if want else "stereo only: going to stereo"))
+
     async def _watch(self):
         """Prove the player is answering, and that playback is progressing."""
         while not self._closing:
             await asyncio.sleep(self.cfg.watchdog_interval)
             await self._signal_tx()
+            await self._check_sink()
             if self._closing or self._restart_lock.locked():
                 continue
             if time.monotonic() < self._grace_until or self.player.proc is None:
@@ -505,7 +528,7 @@ class Engine:
                     time.monotonic() - self._snd_stereo_since > self.SND_RETRY_51_S):
                 log.info("HDMI sound: trying the clip's own channels again")
                 self._snd_stereo_since = None
-                await self._sound_reopen("fl-fr-lfe-fc-bl-br" if self.cfg.hdmi_channels == "5.1" else "auto")
+                await self._sound_reopen("fl-fr-lfe-fc-bl-br" if getattr(self.player, "hdmi51", False) else "auto")
             return
         self._snd_bad += 1
         if self._snd_bad == 2:

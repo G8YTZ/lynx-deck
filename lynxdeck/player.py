@@ -23,6 +23,8 @@ import asyncio
 import json
 import logging
 import time
+
+from . import sink
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -53,10 +55,19 @@ class Mpv:
         self.file_loaded = asyncio.Event()
         self.eof = False
         self.dog_file = None        # the raw DOG on screen now, or None
+        self.sink = {"valid": False, "name": "", "max_ch": 0}   # the HDMI sink, at start
+        self.hdmi51 = False         # sending 5.1 (set, and the sink takes it)
 
     # ----- process lifecycle ----------------------------------------------
 
     def build_args(self):
+        # 5.1 only if the sink on the cable takes it (an ATEM, or a Lynx-Tx
+        # in stereo mode, does not: asked for six channels, the Pi hung).
+        self.sink = sink.hdmi_sink()
+        self.hdmi51 = self.cfg.hdmi_channels == "5.1" and sink.takes_51(self.sink)
+        if self.cfg.hdmi_channels == "5.1" and not self.hdmi51:
+            log.warning("HDMI sound: 5.1 set, but %s takes stereo only: sending stereo",
+                        self.sink["name"] or "the sink")
         return [
             "mpv", "--idle=yes", "--keep-open=always",
             f"--input-ipc-server={self.cfg.mpv_socket}",
@@ -84,7 +95,7 @@ class Mpv:
             # the AC-3 it becomes carries no more (17 Dec 2026).
             *(["--audio-channels=fl-fr-lfe-fc-bl-br", "--audio-samplerate=48000", "--audio-format=s16",
                "--audio-stream-silence=yes", "--gapless-audio=yes"]
-              if self.cfg.hdmi_channels == "5.1" else []),
+              if self.hdmi51 else []),
             f"--volume={self.cfg.volume}",
             f"--audio-delay={self.cfg.audio_delay}",   # the Pi's picture runs behind
             "--audio-fallback-to-null=yes",     # silence must never stop the picture

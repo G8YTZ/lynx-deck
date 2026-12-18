@@ -14,6 +14,7 @@ from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import __version__
+from . import sink
 from .engine import ClipNotFound, PlayerUnavailable
 from .library import STILL_EXT, VIDEO_EXT, _probe
 from .player import PlayerError
@@ -107,7 +108,11 @@ def build_app(cfg, engine, deck_server=None, state=None):
                       "url": (engine._found_url if getattr(engine, "sig_how", "") == "found"
                               else getattr(engine, "_typed_url", "")) or "",
                       "why": getattr(engine, "_find_why", ""), "state": getattr(engine, "sig_state", ""),
-                      "active": cfg.output != "srt" and cfg.hdmi_channels == "5.1"}
+                      "active": cfg.output != "srt" and bool(getattr(engine.player, "hdmi51", False))}
+        # What the box on the cable takes, and whether 5.1 is going out
+        if cfg.output != "srt":
+            info["sink"] = await asyncio.to_thread(sink.hdmi_sink)
+            info["hdmi51"] = bool(getattr(engine.player, "hdmi51", False))
         clip = engine.library.get(engine.clip_id)
         if clip:
             info["clip"] = {"name": clip.name, "kind": clip.kind,
