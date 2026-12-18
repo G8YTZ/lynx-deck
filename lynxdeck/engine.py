@@ -18,6 +18,7 @@ import time
 
 from . import dog
 from .player import Mpv, PlayerError, PlayerTimeout
+from . import txfind
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +69,13 @@ class Engine:
         self._probe_failures = 0
         self._snd_bad = 0                # watchdog checks with the HDMI sound jammed
         self._sig_fail = False           # last Lynx signal to the Tx failed
-        self.sig_state = ""              # badge: "2.0", "5.1", "unreachable" or "" (not telling)
+        self.sig_state = ""              # badge: "2.0", "5.1", "unreachable", "notfound" or ""
+        self.sig_tx = ""                 # the Tx's name (callsign) when found
+        self.sig_how = ""                # "typed", "found", "notfound" or ""
+        self._found_url = None
+        self._find_after = 0.0
+        self._finding = False
+        self._find_why = ""
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -365,10 +372,44 @@ class Engine:
     # knocked a Lynx-Tx's receiver over), so the stream cannot say whether a
     # clip is 5.1 or stereo: the Deck tells the Tx, at each clip and every
     # watchdog tick after (the Tx stops believing a source that goes quiet).
+    async def _tx_url(self):
+        """The Tx's switcher URL: typed in Settings, or found (the Tx named
+        in the EDID on the HDMI cable, matched to its network announcement).
+        A find is kept until telling fails, and retried every 30 s if none."""
+        typed = tx_signal_url(self.cfg.tx_signal)
+        if typed:
+            self.sig_tx, self.sig_how = "", "typed"
+            return typed
+        if self._found_url:
+            return self._found_url
+        now = time.monotonic()
+        if now < self._find_after or self._finding:
+            return None
+        self._finding = True
+        try:
+            url, label, why = await asyncio.to_thread(txfind.find_tx)
+        finally:
+            self._finding = False
+        self._find_after = now + 30
+        self.sig_tx = label
+        if url:
+            self._found_url, self.sig_how = url, "found"
+            log.info("Found the Tx on the HDMI cable: %s at %s", label, url)
+        else:
+            self.sig_how = "notfound" if label else ""
+            if why != self._find_why:
+                log.info("Tx not found: %s", why)
+            self._find_why = why
+        return url
+
     async def _signal_tx(self, clip=None, changed=False):
-        url = tx_signal_url(self.cfg.tx_signal)
-        if not url or self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
+        if self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
             self.sig_state = ""
+            return
+        url = await self._tx_url()
+        if not url:
+            # a Lynx-Tx on the cable that is not answering: say so; a TV: nothing
+            self.sig_state = "notfound" if self.sig_how == "notfound" else ""
             return
         clip = clip or self.library.get(self.clip_id)
         ch = 6 if clip and clip.ach > 2 else 2
@@ -389,6 +430,8 @@ class Engine:
             self.sig_state = "5.1" if ch > 2 else "2.0"
         except Exception as exc:
             self.sig_state = "unreachable"
+            if self.sig_how == "found":
+                self._found_url, self._find_after = None, 0.0   # look again
             if not self._sig_fail:
                 log.warning("Could not tell the Tx the clip's sound (%s): %s", url, exc)
             self._sig_fail = True

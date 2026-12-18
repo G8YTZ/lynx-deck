@@ -122,6 +122,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
                 sig = getattr(engine, "sig_state", "")
                 if sig:
                     info["badges"]["tx"] = sig
+                    info["badges"]["txname"] = getattr(engine, "sig_tx", "")
+                    info["badges"]["txhow"] = getattr(engine, "sig_how", "")
         return info
 
     def _badges(clip):

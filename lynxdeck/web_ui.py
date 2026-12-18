@@ -159,8 +159,8 @@ PAGE = r"""<!doctype html>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-txsignal"><th>Tx address</th><td>
-        <input type="text" id="set-txSignal" size="20" placeholder="192.168.40.100">
-        <span class="muted">(the Lynx-Tx's IP address; in 5.1 the Deck tells it each clip's sound, so stereo clips go out 2.0)</span></td></tr>
+        <input type="text" id="set-txSignal" size="20" placeholder="blank: found on the HDMI cable">
+        <span class="muted">(leave blank to find the Lynx-Tx on the HDMI cable, or type its IP address; in 5.1 the Deck tells it each clip's sound, so stereo clips go out 2.0)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
@@ -590,9 +590,11 @@ async function loadBadges() {
       (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
       (b.sound ? `<span class="badge snd" title="The clip's own sound (in)">IN ${b.sound}</span>` : '') +
       (b.out ? `<span class="badge out" title="The sound going down the HDMI cable (out)">OUT ${b.out}</span>` : '') +
-      (b.tx ? (b.tx === 'unreachable'
-        ? `<span class="badge txbad" title="The Deck cannot reach the Tx at the address in Settings: the Tx is not being told this clip's sound">TX NOT TOLD</span>`
-        : `<span class="badge tx" title="What the Deck last told the Tx this clip is">TOLD TX ${b.tx}</span>`) : '');
+      (b.tx ? ((b.tx === 'unreachable' || b.tx === 'notfound')
+        ? `<span class="badge txbad" title="${b.tx === 'notfound'
+            ? 'The Tx on the HDMI cable did not answer on the network: is it on the same network, with avahi installed? Or type its address in Settings'
+            : 'The Deck cannot reach the Tx: the Tx is not being told this clip\'s sound'}">${b.txname ? b.txname.replace(/[^A-Za-z0-9\/ -]/g,'') : 'TX'} NOT TOLD</span>`
+        : `<span class="badge tx" title="What the Deck last told the Tx this clip is (${b.txhow === 'found' ? 'Tx found on the HDMI cable' : 'Tx address typed in Settings'})">TOLD ${b.txname ? b.txname.replace(/[^A-Za-z0-9\/ -]/g,'') : 'TX'} ${b.tx}${b.txhow === 'found' ? ' (found)' : ''}</span>`) : '');
   } catch (e) {}
 }
 
