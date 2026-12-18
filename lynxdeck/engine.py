@@ -79,6 +79,9 @@ class Engine:
         self._find_why = ""
         self._typed_url = ""
         self._sink_next = 0.0
+        self.tx_silent_s = None          # the Tx's report: seconds of pure silence it has heard
+        self._snd_kick_at = -1e9         # when the clip's sound was last re-selected
+        self._apts = (None, 0.0)         # (audio-pts, when) to see the sound moving
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -408,10 +411,11 @@ class Engine:
 
     async def _signal_tx(self, clip=None, changed=False):
         if self.cfg.output == "srt" or not getattr(self.player, "hdmi51", False):
-            self.sig_state = ""
+            self.sig_state, self.tx_silent_s = "", None
             return
         url = await self._tx_url()
         if not url:
+            self.tx_silent_s = None
             # a Lynx-Tx on the cable that is not answering: say so; a TV: nothing
             self.sig_state = "notfound" if self.sig_how == "notfound" else ""
             return
@@ -425,15 +429,21 @@ class Engine:
             req = urllib.request.Request(url + "/sound", data=body, method="POST",
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=1.5) as r:
-                return r.status
+                try:
+                    return json.loads(r.read() or b"{}")
+                except ValueError:
+                    return {}
         try:
-            await asyncio.to_thread(post)
+            reply = await asyncio.to_thread(post)
+            # how long the Tx has heard nothing but digital silence from us
+            self.tx_silent_s = reply.get("silent_s") if isinstance(reply, dict) else None
             if changed or self._sig_fail:
                 log.info("Told the Tx: %s is %s", clip.name if clip else "-", "5.1" if ch > 2 else "stereo")
             self._sig_fail = False
             self.sig_state = "5.1" if ch > 2 else "2.0"
         except Exception as exc:
             self.sig_state = "unreachable"
+            self.tx_silent_s = None
             if self.sig_how == "found":
                 self._found_url, self._find_after = None, 0.0   # look again
             if not self._sig_fail:
@@ -517,10 +527,51 @@ class Engine:
             return None
         return line.split(":", 1)[1].strip() if line.startswith("state:") else "closed"
 
+    async def _sound_feed_stuck(self):
+        """The player can go on sending its silence while a clip with sound
+        plays (18 Dec 2026: silence on every channel of every clip, device
+        RUNNING, unmuted, until the station clock's pips re-selected a sound
+        track). Seen two ways: the clip's sound not moving (audio-pts), or
+        the Tx hearing pure digital silence for 15 s. Cure, as the pips did:
+        re-select the clip's sound track. At most once a minute."""
+        clip = self.library.get(self.clip_id)
+        if not clip or clip.ach <= 0 or self.status != "play":
+            self._apts = (None, 0.0)
+            return
+        now = time.monotonic()
+        if now < self._grace_until + 3 or now - self._snd_kick_at < 60:
+            return
+        why = None
+        apts = await self.player.get("audio-pts")
+        last, since = self._apts
+        if apts is None or (last is not None and abs(apts - last) < 0.01):
+            if since and now - since > 6:
+                why = f"the clip's sound is not moving (audio-pts {apts})"
+            if not since:
+                self._apts = (apts, now)
+        else:
+            self._apts = (apts, 0.0)
+        if why is None and (self.tx_silent_s or 0) >= 15:
+            why = f"the Tx has heard only silence for {self.tx_silent_s:.0f} s"
+        if why is None:
+            return
+        self._snd_kick_at, self._apts = now, (None, 0.0)
+        try:
+            aid = await self.player.get("aid")
+            params = await self.player.get("audio-params")
+            log.warning("HDMI sound: %s (track %s, %s): re-selecting the clip's sound",
+                        why, aid, params)
+            await self.player.set("aid", "no")
+            await asyncio.sleep(0.2)
+            await self.player.set("aid", aid if aid not in (None, False, "no") else "auto")
+        except PlayerError as exc:
+            log.warning("HDMI sound: could not re-select the sound (%s)", exc)
+
     async def _check_sound(self, playing_video):
         if not playing_video:
             self._snd_bad = 0
             return
+        await self._sound_feed_stuck()
         state = self._sound_state()
         if state in (None, "RUNNING", "closed"):
             self._snd_bad = 0
