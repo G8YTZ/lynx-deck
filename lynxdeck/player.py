@@ -109,6 +109,7 @@ class Mpv:
         if sock.exists():
             sock.unlink()
         await self._sweep_strays()
+        await self._wait_for_sink()
         log.info("Starting mpv (%s, hwdec=%s)", self.cfg.drm_connector, self.cfg.hwdec)
         self.proc = await asyncio.create_subprocess_exec(
             *self.build_args(), stdin=asyncio.subprocess.DEVNULL)
@@ -134,6 +135,34 @@ class Mpv:
         self.paused, self.current, self.is_still, self.eof = True, None, False, False
         self.dog_file = None         # a new mpv starts with no overlays
         log.info("Player ready (mpv -> %s)", self.cfg.audio_device)
+
+    SINK_WAIT_S = 20
+
+    async def _wait_for_sink(self):
+        """Start the player only once the box on the HDMI cable has said what
+        it takes (a valid ELD). Started before that (at boot, or while a
+        Lynx-Tx rewrote its EDID), the Pi's HDMI sound would not open, the
+        player fell back to no sound device and played on in silence, and
+        the 5.1-or-stereo choice was made blind (18 Dec 2026). The picture
+        never waits long: after 20 s it starts anyway, and the sound-device
+        watchdog re-opens the sound when the sink comes."""
+        t0 = time.monotonic()
+        said = False
+        while True:
+            info = await asyncio.to_thread(sink.hdmi_sink)
+            if info["valid"]:
+                if said:
+                    log.info("HDMI sink ready after %.1f s: %s, up to %d channels",
+                             time.monotonic() - t0, info["name"] or "unnamed", info["max_ch"])
+                return
+            if time.monotonic() - t0 >= self.SINK_WAIT_S:
+                log.warning("HDMI sink still not saying what it takes after %d s: "
+                            "starting the player anyway", self.SINK_WAIT_S)
+                return
+            if not said:
+                log.info("Waiting for the HDMI sink (the box on the cable) before starting the player")
+                said = True
+            await asyncio.sleep(0.5)
 
     async def _sweep_strays(self):
         """Kill any mpv we did not start - a stray holds the DRM planes."""
