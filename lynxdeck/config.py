@@ -52,7 +52,11 @@ class Config:
     # each change of format or stop made its HDMI receiver re-frame its
     # output, and the channels could come back shuffled (centre from the
     # sub, 17 Dec 2026); one unbroken format gives it nothing to re-frame.
-    hdmi_channels: str = "stereo"
+    # "5.1" is shown as Automatic and is the default (18 Dec 2026): it is
+    # only used when the box on the cable takes six channels (sink.py), so
+    # an ATEM or a stereo Tx gets stereo, and it follows the box when that
+    # changes. A setting already saved (state.json) is kept.
+    hdmi_channels: str = "5.1"
     # Lynx signalling: in 5.1 the HDMI sound stays a constant six channels,
     # so the Deck tells the Tx each clip's own sound (5.1 or stereo) over the
     # network: just the Tx's address, such as 192.168.40.100 (the Deck adds

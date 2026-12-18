@@ -154,8 +154,8 @@ PAGE = r"""<!doctype html>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-hdmisound"><th>HDMI sound</th><td>
         <select id="set-hdmiSound">
-          <option value="stereo">2.0 - every clip as stereo (an ATEM, most transmitters)</option>
-          <option value="5.1" id="opt-51">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
+          <option value="5.1" id="opt-51">Automatic - 5.1 when the device takes it, otherwise 2.0</option>
+          <option value="stereo">2.0 always - every clip as stereo, whatever the device takes</option>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span>
         <div id="sinkinfo" class="muted" style="margin-top:4px"></div></td></tr>
@@ -595,13 +595,11 @@ async function loadBadges() {
       const k = o.sink, nm = clean(k.name) || 'the device on the HDMI cable';
       const stereoOnly = k.valid && k.max_ch < 6;
       const opt = document.getElementById('opt-51'), sel = document.getElementById('set-hdmiSound');
-      opt.disabled = stereoOnly && sel.dataset.was !== '5.1';
-      opt.textContent = stereoOnly ? `5.1 - not available: ${nm} takes stereo only`
-                                   : '5.1 - always six channels (a Lynx-Tx in 5.1 mode)';
+      opt.textContent = 'Automatic - 5.1 when the device takes it, otherwise 2.0';
       document.getElementById('sinkinfo').innerHTML =
         !k.valid ? 'Nothing on the HDMI cable has said what sound it takes.'
         : stereoOnly ? (sel.dataset.was === '5.1'
-            ? `<span style="color:#e5a54b">&#9888; Sending 2.0: ${nm} takes stereo only (back to 5.1 by itself when a 5.1 device is plugged in)</span>`
+            ? `Sending 2.0: ${nm} takes stereo only (5.1 by itself when a device that takes it is plugged in)`
             : `${nm} takes stereo only.`)
         : `<span style="color:#4caf50">&#10003; ${nm} takes up to ${k.max_ch} channels${o.hdmi51 ? ': sending 5.1' : ''}</span>`;
     }
