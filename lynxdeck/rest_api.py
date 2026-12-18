@@ -118,6 +118,10 @@ def build_app(cfg, engine, deck_server=None, state=None):
                     n = 0
                 if n:
                     info["badges"]["out"] = "HDMI " + {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(n, f"{n}ch")
+                # What the Deck last told the Tx, or that it could not reach it
+                sig = getattr(engine, "sig_state", "")
+                if sig:
+                    info["badges"]["tx"] = sig
         return info
 
     def _badges(clip):

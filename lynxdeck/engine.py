@@ -55,6 +55,7 @@ class Engine:
         self._probe_failures = 0
         self._snd_bad = 0                # watchdog checks with the HDMI sound jammed
         self._sig_fail = False           # last Lynx signal to the Tx failed
+        self.sig_state = ""              # badge: "2.0", "5.1", "unreachable" or "" (not telling)
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -354,6 +355,7 @@ class Engine:
     async def _signal_tx(self, clip=None, changed=False):
         url = (self.cfg.tx_signal or "").strip().rstrip("/")
         if not url or self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
+            self.sig_state = ""
             return
         clip = clip or self.library.get(self.clip_id)
         ch = 6 if clip and clip.ach > 2 else 2
@@ -371,7 +373,9 @@ class Engine:
             if changed or self._sig_fail:
                 log.info("Told the Tx: %s is %s", clip.name if clip else "-", "5.1" if ch > 2 else "stereo")
             self._sig_fail = False
+            self.sig_state = "5.1" if ch > 2 else "2.0"
         except Exception as exc:
+            self.sig_state = "unreachable"
             if not self._sig_fail:
                 log.warning("Could not tell the Tx the clip's sound (%s): %s", url, exc)
             self._sig_fail = True

@@ -51,6 +51,8 @@ PAGE = r"""<!doctype html>
            border:1px solid transparent; line-height:normal; display:inline-block; }
   .badge.vid { background:#304860; } .badge.snd { background:#404048; }
   .badge.out { background:#1f5a3a; }
+  .badge.tx { background:#1f4a6a; }
+  .badge.txbad { background:#b3261e; }
   .del:hover { color:var(--red); }
   /* Red tick boxes everywhere: browsers otherwise pick their own colour
      (white on Firefox for Mac, red on Firefox for Ubuntu). */
@@ -587,7 +589,10 @@ async function loadBadges() {
     document.getElementById('badges').innerHTML =
       (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
       (b.sound ? `<span class="badge snd" title="The clip's own sound (in)">IN ${b.sound}</span>` : '') +
-      (b.out ? `<span class="badge out" title="The sound going down the HDMI cable (out)">OUT ${b.out}</span>` : '');
+      (b.out ? `<span class="badge out" title="The sound going down the HDMI cable (out)">OUT ${b.out}</span>` : '') +
+      (b.tx ? (b.tx === 'unreachable'
+        ? `<span class="badge txbad" title="The Deck cannot reach the Tx at the address in Settings: the Tx is not being told this clip's sound">TX NOT TOLD</span>`
+        : `<span class="badge tx" title="What the Deck last told the Tx this clip is">TOLD TX ${b.tx}</span>`) : '');
   } catch (e) {}
 }
 
