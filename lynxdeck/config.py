@@ -65,9 +65,6 @@ class Config:
     # A syslog server for the Deck's log: "192.168.40.10" or "host:port"
     # ("" = off, the default). 18 Dec 2026.
     syslog_server: str = ""
-    # The boot screen's captions: "plain", or "retro" (a 1950s public
-    # information film, in jest). 18 Dec 2026.
-    boot_captions: str = "plain"
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
     # watchdog

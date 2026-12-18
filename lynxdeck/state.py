@@ -29,7 +29,6 @@ EDITABLE = {
     "hdmiSound": ("hdmi_channels", str),
     "txSignal": ("tx_signal", str),
     "syslogServer": ("syslog_server", str),
-    "bootCaptions": ("boot_captions", str),
 }
 
 
@@ -105,10 +104,6 @@ class State:
                 typed = typed.strip().lower()
                 if typed not in ("stereo", "5.1", "clip"):
                     raise ValueError("hdmiSound must be stereo or 5.1")
-            if key == "bootCaptions":
-                typed = typed.strip().lower()
-                if typed not in ("plain", "retro"):
-                    raise ValueError("bootCaptions must be plain or retro")
             if key == "syslogServer":
                 from . import syslogger
                 typed = typed.strip()

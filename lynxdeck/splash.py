@@ -106,39 +106,18 @@ def with_caption(base, caption):
     return img
 
 
-# What is happening, in two styles: plain, or a 1950s public information
-# film, in jest (Settings, boot captions).
-CAPTIONS = {
-    "plain": {
-        "boot": "Starting up",
-        "sink": "Waiting for the screen or transmitter to say what it takes",
-        "start": "Starting the player",
-        "restart": "Restarting the player",
-    },
-    "retro": {
-        "boot": "Warming the valves. Please do not adjust your set.",
-        "sink": "Making polite enquiries of the transmitter.",
-        "start": "Threading the film. Kindly remain seated.",
-        "restart": "A short intermission. Normal service will be resumed.",
-    },
-}
-BOOT_CAPTION = CACHE / "boot-caption.txt"
+# One caption, whatever the Deck is doing (Justin, 18 Dec 2026: "valves to
+# warm up alone would do").
+CAPTION = "Waiting for the valves to warm up"
+BOOT_CAPTION = CACHE / "boot-caption.txt"      # no longer used; kept harmless
 
 
-def caption(stage: str, style: str = "plain") -> str:
-    return CAPTIONS.get(style, CAPTIONS["plain"]).get(stage, "")
+def caption(stage: str = "", style: str = "") -> str:
+    return CAPTION
 
 
-def show_stage(stage: str, style: str = "plain") -> bool:
-    """The boot screen with the caption for a stage; also leaves the boot
-    caption in the chosen style for the next boot (the boot service runs
-    before the Deck's settings can be read)."""
-    try:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        BOOT_CAPTION.write_text(caption("boot", style))
-    except OSError:
-        pass
-    return show(caption(stage, style))
+def show_stage(stage: str = "", style: str = "") -> bool:
+    return show(CAPTION)
 
 
 def _fb_geometry():
@@ -211,8 +190,5 @@ if __name__ == "__main__":
     else:
         text = " ".join(args)
         if not text:
-            try:
-                text = BOOT_CAPTION.read_text().strip()
-            except OSError:
-                text = caption("boot")
+            text = CAPTION
         sys.exit(0 if show(text) else 1)
