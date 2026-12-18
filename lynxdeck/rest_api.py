@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import __version__
 from . import sink
+from . import syslogger
 from .engine import ClipNotFound, PlayerUnavailable
 from .library import STILL_EXT, VIDEO_EXT, _probe
 from .player import PlayerError
@@ -210,6 +211,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
         was_uri, was_audio = cfg.srt_uri, str(getattr(cfg, "srt_audio", "stereo"))
         was_output = cfg.output
         was_hdmi = str(cfg.hdmi_channels)
+        was_syslog = str(cfg.syslog_server or "")
         try:
             applied = state.save(body)
         except ValueError as exc:
@@ -228,6 +230,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
         engine.notify_library_changed()
         if {"clockOffset", "clockSecond"} & applied.keys():
             await engine.player.clock_settings()
+        if "syslogServer" in applied and str(cfg.syslog_server or "") != was_syslog:
+            syslogger.apply(cfg.syslog_server)
         if "audioDelay" in applied:
             await engine.player.audio_delay()
         log.info("Settings changed: %s", applied)

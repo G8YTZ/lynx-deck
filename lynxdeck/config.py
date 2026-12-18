@@ -62,6 +62,9 @@ class Config:
     # network: just the Tx's address, such as 192.168.40.100 (the Deck adds
     # http:// and the switcher's port, 8090; "" = do not tell). 17 Dec 2026.
     tx_signal: str = ""
+    # A syslog server for the Deck's log: "192.168.40.10" or "host:port"
+    # ("" = off, the default). 18 Dec 2026.
+    syslog_server: str = ""
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
     # watchdog

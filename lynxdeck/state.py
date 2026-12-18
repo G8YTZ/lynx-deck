@@ -28,6 +28,7 @@ EDITABLE = {
     "srtAudio": ("srt_audio", str),
     "hdmiSound": ("hdmi_channels", str),
     "txSignal": ("tx_signal", str),
+    "syslogServer": ("syslog_server", str),
 }
 
 
@@ -103,6 +104,10 @@ class State:
                 typed = typed.strip().lower()
                 if typed not in ("stereo", "5.1", "clip"):
                     raise ValueError("hdmiSound must be stereo or 5.1")
+            if key == "syslogServer":
+                from . import syslogger
+                typed = typed.strip()
+                syslogger.parse(typed)          # ValueError if not an address
             if key == "txSignal":
                 # Just the Tx's address (192.168.40.100 or lynx-tx.local);
                 # the Deck adds http:// and the switcher's port, 8090. A

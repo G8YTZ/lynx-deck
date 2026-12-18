@@ -191,6 +191,9 @@ PAGE = r"""<!doctype html>
       <tr><th>Sound held back by</th><td>
         <input type="number" id="set-audioDelay" min="-5" max="5" step="0.05"> seconds
         <span class="muted">(lip-sync: this Pi's picture runs behind its sound)</span></td></tr>
+      <tr><th>Syslog server</th><td>
+        <input type="text" id="set-syslogServer" size="22" placeholder="off">
+        <span class="muted">(send the Deck's log to a syslog server, such as a Synology's Log Center: its address, or address:port if not 514; empty = off)</span></td></tr>
       <tr><th>Clock ahead by</th><td>
         <input type="number" id="set-clockOffset" min="-10" max="10" step="0.1"> seconds
         <span class="muted">(the delay to air; any still named ...clock.png shows the clock)</span></td></tr>
@@ -449,6 +452,7 @@ async function loadSettings() {
   document.getElementById('set-hdmiSound').value = s.hdmiSound === '5.1' ? '5.1' : 'stereo';
   document.getElementById('set-hdmiSound').dataset.was = s.hdmiSound;
   document.getElementById('set-txSignal').value = s.txSignal || '';
+  document.getElementById('set-syslogServer').value = s.syslogServer || '';
   document.getElementById('set-srtUri').value = s.srtUri || '';
   const au = String(s.srtAudio || 'auto').toLowerCase();
   document.getElementById('set-srtAudio').value =
@@ -491,6 +495,7 @@ async function saveSettings() {
       output,
       hdmiSound: document.getElementById('set-hdmiSound').value,
       txSignal: document.getElementById('set-txSignal').value.trim(),
+      syslogServer: document.getElementById('set-syslogServer').value.trim(),
       defaultClip: document.getElementById('set-defaultClip').value,
       defaultBehaviour: document.getElementById('set-defaultBehaviour').value,
       stillDuration: Number(document.getElementById('set-stillDuration').value),
