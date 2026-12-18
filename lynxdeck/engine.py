@@ -384,7 +384,8 @@ class Engine:
     async def _tx_url(self):
         """The Tx's switcher URL: typed in Settings, or found (the Tx named
         in the EDID on the HDMI cable, matched to its network announcement).
-        A find is kept until telling fails, and retried every 30 s if none."""
+        A find is kept until telling fails, and retried every 10 s if none
+        (at a boot the cable has no EDID for the first moments)."""
         typed = tx_signal_url(self.cfg.tx_signal)
         if typed:
             self.sig_tx, self.sig_how, self._typed_url = "", "typed", typed
@@ -400,7 +401,7 @@ class Engine:
             url, label, why = await asyncio.to_thread(txfind.find_tx)
         finally:
             self._finding = False
-        self._find_after = now + 30
+        self._find_after = now + 10
         self.sig_tx = label
         if url:
             self._found_url, self.sig_how, self._find_why = url, "found", ""
