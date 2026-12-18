@@ -110,7 +110,7 @@ class Mpv:
         if sock.exists():
             sock.unlink()
         await self._sweep_strays()
-        await asyncio.to_thread(splash.show, splash.CAPTION)   # the boot screen, not kernel text
+        await asyncio.to_thread(splash.show)   # the boot screen, not kernel text
         await self._wait_for_sink()
         log.info("Starting mpv (%s, hwdec=%s)", self.cfg.drm_connector, self.cfg.hwdec)
         self.proc = await asyncio.create_subprocess_exec(

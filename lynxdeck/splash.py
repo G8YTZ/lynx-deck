@@ -17,6 +17,7 @@ from pathlib import Path
 FB = Path("/dev/fb0")
 SYS = Path("/sys/class/graphics/fb0")
 CACHE = Path("/var/tmp/lynx-deck-splash")
+DESIGN = 2            # change with any change to the picture: a new one is drawn
 FONTS = Path(__file__).resolve().parent.parent / "clock" / "fonts"
 F_FIG = FONTS / "italiana-latin-400-normal.woff"
 F_CAP = FONTS / "julius-sans-one-latin-400-normal.woff"
@@ -78,7 +79,7 @@ def render(w=1920, h=1080, name=None):
     for x, r in ((W / 2, 9 * sx), (W / 2 - rw / 2, 5 * sx), (W / 2 + rw / 2, 5 * sx)):
         y = cy + 62 * sy
         d.polygon([(x, y - r), (x + r, y), (x, y + r), (x - r, y)], fill=GOLD)
-    tracked(cy + 128 * sy, "LOADING", font(F_CAP, 34 * sy), TEXT_SOFT, 22 * sx)
+    tracked(cy + 128 * sy, CAPTION.upper(), font(F_CAP, 34 * sy), TEXT_SOFT, 12 * sx)
     name = (name if name is not None else socket.gethostname()).upper()
     for pre in ("LYNX-DECK-", "LYNXDECK-", "LYNX-DECK"):     # Lynx-Deck-GB3JT: just GB3JT
         if name.startswith(pre) and len(name) > len(pre):
@@ -106,8 +107,7 @@ def with_caption(base, caption):
     return img
 
 
-# One caption, whatever the Deck is doing (Justin, 18 Dec 2026: "valves to
-# warm up alone would do").
+# In place of LOADING, whatever the Deck is doing (Justin, 18 Dec 2026).
 CAPTION = "Waiting for the valves to warm up"
 BOOT_CAPTION = CACHE / "boot-caption.txt"      # no longer used; kept harmless
 
@@ -117,7 +117,7 @@ def caption(stage: str = "", style: str = "") -> str:
 
 
 def show_stage(stage: str = "", style: str = "") -> bool:
-    return show(CAPTION)
+    return show()
 
 
 def _fb_geometry():
@@ -156,7 +156,7 @@ def show(caption: str = "") -> bool:
         w, h, bpp, stride = _fb_geometry()
     except (OSError, ValueError):
         return False
-    base = CACHE / f"{w}x{h}-{socket.gethostname()}.png"
+    base = CACHE / f"{w}x{h}-{socket.gethostname()}-{DESIGN}.png"
     try:
         from PIL import Image
         try:
@@ -189,6 +189,4 @@ if __name__ == "__main__":
         print("saved", out)
     else:
         text = " ".join(args)
-        if not text:
-            text = CAPTION
         sys.exit(0 if show(text) else 1)

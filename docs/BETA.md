@@ -37,7 +37,7 @@ If the Deck feeds a Lynx-Tx, update the Tx too and run its installer once (see t
 
 ### Boot screen
 
-**LYNX DECK, loading,** in the station clock's Deco gold, instead of kernel text, from early in the boot until the player takes over, and again for a moment whenever the player restarts. Under LOADING: "Waiting for the valves to warm up".
+**LYNX DECK, waiting for the valves to warm up,** in the station clock's Deco gold, instead of kernel text, from early in the boot until the player takes over, and again for a moment whenever the player restarts.
 
 A new install sets it up. On an existing Deck, run once, then restart:
 
