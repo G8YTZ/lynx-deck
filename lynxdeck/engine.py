@@ -79,6 +79,8 @@ class Engine:
         self._find_why = ""
         self._typed_url = ""
         self._sink_next = 0.0
+        self._cable_next = 0.0           # the next look at the EDID on the cable
+        self._replug_next = 0.0          # the next time a Tx may be asked to re-present it
         self._sink_seen = 0              # checks running with the sink changed
         self._ao_null = 0                # checks running with no sound device
         self.tx_silent_s = None          # the Tx's report: seconds of pure silence it has heard
@@ -99,8 +101,14 @@ class Engine:
     async def start(self):
         await self.player.start()
         if self.library.clips:
-            await self.goto_clip(self.default_clip_id() or 1)
-            await self.play()            # the default slide goes to air at boot
+            try:
+                await self.goto_clip(self.default_clip_id() or 1)
+                await self.play()        # the default slide goes to air at boot
+            except PlayerError as exc:
+                # Carry on (web page, schedule, watchdog): the watchdog puts
+                # it right. Raising here crash-looped the Deck every 10 s
+                # with its page down (G8YTZ, 18 Dec 2026).
+                log.error("The first clip did not load (%s): carrying on, the watchdog will retry", exc)
         else:
             log.warning("No clips in %s - showing black", self.cfg.media_dir)
             await self.show_blank()
@@ -519,12 +527,40 @@ class Engine:
                     f"the HDMI sink ({info['name'] or 'unnamed'}) now takes "
                     + ("5.1: back to 5.1" if want else "stereo only: going to stereo"))
 
+    async def _check_cable(self):
+        """Every 30 s: the EDID on the cable. The ROCK's own default
+        ('RK-UHD') means a Lynx-Tx whose own EDID this Pi has not read: the
+        Pi keeps what it read until a hot-plug, and kept that one, so the
+        player could not set 1080p25 and the finder had no name (G8YTZ,
+        18 Dec 2026). Ask the Tx to re-present it (every 2 minutes at most).
+        And once the wanted HDMI mode is offered again, restart the player
+        into it."""
+        if self.cfg.output == "srt" or self.player.proc is None:
+            return
+        now = time.monotonic()
+        if now < self._cable_next or self._restart_lock.locked():
+            return
+        self._cable_next = now + 30
+        name, _ = await asyncio.to_thread(txfind.cable_identity)
+        if (name or "").upper().startswith("RK-") and now >= self._replug_next:
+            self._replug_next = now + 120
+            asked, why = await asyncio.to_thread(txfind.ask_replug, socket.gethostname())
+            log.warning("HDMI: the ROCK's own EDID ('%s') on the cable, not a Lynx-Tx's: %s",
+                        name, why if asked else f"cannot ask: {why}")
+            return
+        if getattr(self.player, "mode_fallback", False):
+            m = re.fullmatch(r"(\d+)x(\d+)@([\d.]+)", self.cfg.drm_mode or "")
+            if m and (int(m.group(1)), int(m.group(2)), round(float(m.group(3)))) in \
+                    await asyncio.to_thread(sink.cable_modes):
+                await self._restart_player(f"the screen now offers {self.cfg.drm_mode}")
+
     async def _watch(self):
         """Prove the player is answering, and that playback is progressing."""
         while not self._closing:
             await asyncio.sleep(self.cfg.watchdog_interval)
             await self._signal_tx()
             await self._check_sink()
+            await self._check_cable()
             await self._check_ao()
             if self._closing or self._restart_lock.locked():
                 continue

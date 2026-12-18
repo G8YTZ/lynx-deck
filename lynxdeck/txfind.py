@@ -162,3 +162,26 @@ def find_tx():
                     "found")
     return None, name[5:].strip(), (f"'{name}' is on the cable but did not answer on the network"
                                     f" ({len(txs)} other Lynx-Tx found)")
+
+
+def ask_replug(src=""):
+    """The ROCK's own default EDID ('RK-UHD') on the cable: a Lynx-Tx whose
+    own EDID this Pi has not read (the Pi keeps what it read until a
+    hot-plug). Ask the one Lynx-Tx on the network to re-present its EDID,
+    as pulling the cable would. (asked, why)."""
+    import urllib.parse
+    import urllib.request
+    txs = browse()
+    if len(txs) != 1:
+        return False, (f"{len(txs)} Lynx-Tx on the network: not asking"
+                       if txs else "no Lynx-Tx answered on the network")
+    t = txs[0]
+    url = f"http://{t['addr']}:{t['port']}/replug?src={urllib.parse.quote(src)}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"),
+                                    timeout=3) as r:
+            r.read()
+        return True, f"asked {t['txt'].get('call') or t['name']} at {t['addr']}"
+    except Exception as exc:
+        return False, f"{t['addr']} did not do it ({exc})"
+

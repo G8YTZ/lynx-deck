@@ -206,6 +206,9 @@ PAGE = r"""<!doctype html>
     <div class="row" style="margin-top:12px">
       <button onclick="saveSettings()">Save settings</button>
       <span class="muted" id="setmsg"></span>
+      <div id="setask" style="display:none;margin-top:8px">
+        <span id="setask-q"></span>
+        <button id="setask-yes">Yes</button> <button id="setask-no">No</button></div>
     </div>
   </div>
 
@@ -470,13 +473,27 @@ function showSrtRows() {
   document.getElementById('r-set-txsignal').style.display = srt ? 'none' : '';
 }
 
+// A question on the page itself, not a browser pop-up: a browser can block
+// pop-ups after a few from one page, and a blocked one counted as No, so a
+// change to Automatic was quietly not saved (G8YTZ, 18 Dec 2026).
+function askOnPage(q) {
+  return new Promise(resolve => {
+    const box = document.getElementById('setask');
+    document.getElementById('setask-q').textContent = q + ' ';
+    box.style.display = '';
+    const done = v => { box.style.display = 'none'; resolve(v); };
+    document.getElementById('setask-yes').onclick = () => done(true);
+    document.getElementById('setask-no').onclick = () => done(false);
+  });
+}
+
 async function saveSettings() {
   const msg = document.getElementById('setmsg');
   msg.textContent = 'Saving...';
   const output = document.getElementById('set-output').value;
   const was = document.getElementById('set-output').dataset.was;
-  if (output !== was && !confirm(`Switch the Deck to ${output.toUpperCase()} output? ` +
-      'It restarts, so the picture goes for a few seconds.')) {
+  if (output !== was && !(await askOnPage(`Switch the Deck to ${output.toUpperCase()} output? ` +
+      'It restarts, so the picture goes for a few seconds.'))) {
     msg.textContent = ''; return;
   }
   // HDMI sound restarts the Deck: ask, and if the answer is no, save the
@@ -484,9 +501,9 @@ async function saveSettings() {
   // save without a word, the sound delay with it: 17 Dec 2026).
   const hs = document.getElementById('set-hdmiSound');
   let keptHdmi = false;
-  if (output === was && hs.dataset.was && hs.value !== hs.dataset.was && !confirm(
-      `HDMI sound to ${hs.value === '5.1' ? '5.1' : '2.0'}? ` +
-      'The Deck restarts, so the picture goes for a few seconds.')) {
+  if (output === was && hs.dataset.was && hs.value !== hs.dataset.was && !(await askOnPage(
+      `HDMI sound to ${hs.value === '5.1' ? 'Automatic (5.1 when the device takes it)' : '2.0 always'}? ` +
+      'The Deck restarts, so the picture goes for a few seconds.'))) {
     hs.value = hs.dataset.was === '5.1' ? '5.1' : 'stereo';
     keptHdmi = true;
   }
@@ -609,7 +626,9 @@ async function loadBadges() {
         : `<span style="color:#4caf50">&#10003; ${nm} takes up to ${k.max_ch} channels${o.hdmi51 ? ': sending 5.1' : ''}</span>`;
     }
     document.getElementById('txfound').innerHTML =
-      !t.active ? 'Only used with HDMI sound set to 5.1.'
+      !t.active ? (document.getElementById('set-hdmiSound').dataset.was === 'stereo'
+          ? 'Off: HDMI sound is set to 2.0 always, so there is nothing to tell the Tx. Choose Automatic to find it.'
+          : 'Off: the Deck is sending stereo, as the device on the cable takes stereo only.')
       : t.how === 'found' ? `<span style="color:#4caf50">&#10003; Found <b>${clean(t.name)}</b> on the HDMI cable, at ${host}</span>`
       : t.how === 'typed' ? (t.state === 'unreachable' ? `<span style="color:#e57373">&#10007; No answer from ${host}</span>`
                             : `<span style="color:#4caf50">&#10003; Telling the Tx at ${host}</span>`)

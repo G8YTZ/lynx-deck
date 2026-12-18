@@ -20,6 +20,7 @@ decoder-frame-drop-count and vo-delayed-frame-count, both of which stay at
 zero when all is well. Health reporting uses those.
 """
 import asyncio
+import re
 import json
 import logging
 import time
@@ -58,8 +59,30 @@ class Mpv:
         self.dog_file = None        # the raw DOG on screen now, or None
         self.sink = {"valid": False, "name": "", "max_ch": 0}   # the HDMI sink, at start
         self.hdmi51 = False         # sending 5.1 (set, and the sink takes it)
+        self.mode_fallback = False  # drm_mode not offered by the screen: another in use
 
     # ----- process lifecycle ----------------------------------------------
+
+    def _drm_mode(self):
+        """drm_mode, if the screen on the cable offers it. If not (the ROCK's
+        own default EDID, 'RK-UHD', has no 1080p25), the same size at 50,
+        else the screen's own choice, rather than a player that cannot load
+        a picture: that crash-looped the Deck (G8YTZ, 18 Dec 2026). Changed
+        back by the engine once the wanted mode is offered."""
+        want = self.cfg.drm_mode
+        self.mode_fallback = False
+        m = re.fullmatch(r"(\d+)x(\d+)@([\d.]+)", want or "")
+        if not m:
+            return want
+        w, h, r = int(m.group(1)), int(m.group(2)), round(float(m.group(3)))
+        modes = sink.cable_modes()
+        if not modes or (w, h, r) in modes:
+            return want
+        self.mode_fallback = True
+        alt = f"{w}x{h}@50" if (w, h, 50) in modes else ""
+        log.warning("HDMI mode: %s is not offered by the screen on the cable: %s for now",
+                    want, alt or "the screen's own choice")
+        return alt
 
     def build_args(self):
         # 5.1 only if the sink on the cable takes it (an ATEM, or a Lynx-Tx
@@ -81,7 +104,7 @@ class Mpv:
             # preferred mode, and a Lynx-Tx's EDID prefers 1080p60, which its
             # 25 frame input rejects as unstable (17 Dec 2026); the kernel's
             # video= setting only sets the console.
-            *([f"--drm-mode={self.cfg.drm_mode}"] if self.cfg.drm_mode else []),
+            *([f"--drm-mode={mode}"] if (mode := self._drm_mode()) else []),
             "--fullscreen", "--no-osc", "--osd-level=0",
             "--no-input-default-bindings", "--input-vo-keyboard=no",
             "--input-terminal=no", "--really-quiet",
