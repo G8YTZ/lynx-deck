@@ -160,7 +160,8 @@ PAGE = r"""<!doctype html>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
       <tr id="r-set-txsignal"><th>Tx address</th><td>
         <input type="text" id="set-txSignal" size="22" placeholder="automatic">
-        <span class="muted">(leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into; or type the Tx's IP address)</span></td></tr>
+        <span class="muted">(leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into; or type the Tx's IP address)</span>
+        <div id="txfound" class="muted" style="margin-top:4px"></div></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
@@ -586,6 +587,15 @@ async function loadBadges() {
   try {
     const o = await api('/system/output');
     const b = o.badges || {};
+    const t = o.tx || {}, clean = v => String(v || '').replace(/[^A-Za-z0-9.:\/ ()'-]/g, '');
+    const host = clean((t.url || '').replace(/^https?:\/\//, '').replace(/:8090$/, ''));
+    document.getElementById('txfound').innerHTML =
+      !t.active ? 'Only used with HDMI sound set to 5.1.'
+      : t.how === 'found' ? `<span style="color:#4caf50">&#10003; Found <b>${clean(t.name)}</b> on the HDMI cable, at ${host}</span>`
+      : t.how === 'typed' ? (t.state === 'unreachable' ? `<span style="color:#e57373">&#10007; No answer from ${host}</span>`
+                            : `<span style="color:#4caf50">&#10003; Telling the Tx at ${host}</span>`)
+      : t.how === 'notfound' ? `<span style="color:#e57373">&#10007; ${clean(t.why)}</span>`
+      : (t.why ? clean(t.why) : 'Looking for the Tx...');
     document.getElementById('badges').innerHTML =
       (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
       (b.sound ? `<span class="badge snd" title="The clip's own sound (in)">IN ${b.sound}</span>` : '') +
@@ -597,6 +607,9 @@ async function loadBadges() {
         : `<span class="badge tx" title="What the Deck last told the Tx this clip is (${b.txhow === 'found' ? 'Tx found on the HDMI cable' : 'Tx address typed in Settings'})">TOLD ${b.txname ? b.txname.replace(/[^A-Za-z0-9\/ -]/g,'') : 'TX'} ${b.tx}${b.txhow === 'found' ? ' (found)' : ''}</span>`) : '');
   } catch (e) {}
 }
+
+// the Tx line and badges change without a clip change (a find, a lost Tx)
+setInterval(loadBadges, 3000);
 
 function paint(t) {
   if (t.clipIndex !== badgeClip) { badgeClip = t.clipIndex; loadBadges(); }

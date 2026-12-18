@@ -102,6 +102,12 @@ def build_app(cfg, engine, deck_server=None, state=None):
         info = await sysinfo.output(cfg)
         if cfg.output == "srt" and hasattr(engine.player, "status"):
             info["srt"] = engine.player.status()
+        # Which Tx the Deck tells, and how it knows (for Settings)
+        info["tx"] = {"how": getattr(engine, "sig_how", ""), "name": getattr(engine, "sig_tx", ""),
+                      "url": (engine._found_url if getattr(engine, "sig_how", "") == "found"
+                              else getattr(engine, "_typed_url", "")) or "",
+                      "why": getattr(engine, "_find_why", ""), "state": getattr(engine, "sig_state", ""),
+                      "active": cfg.output != "srt" and cfg.hdmi_channels == "5.1"}
         clip = engine.library.get(engine.clip_id)
         if clip:
             info["clip"] = {"name": clip.name, "kind": clip.kind,

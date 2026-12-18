@@ -76,6 +76,7 @@ class Engine:
         self._find_after = 0.0
         self._finding = False
         self._find_why = ""
+        self._typed_url = ""
         self._snd_stereo_since = None    # 5.1 refused: stereo since then
         self._last_pos = 0.0
         self._last_pos_time = time.monotonic()
@@ -378,8 +379,9 @@ class Engine:
         A find is kept until telling fails, and retried every 30 s if none."""
         typed = tx_signal_url(self.cfg.tx_signal)
         if typed:
-            self.sig_tx, self.sig_how = "", "typed"
+            self.sig_tx, self.sig_how, self._typed_url = "", "typed", typed
             return typed
+        self._typed_url = ""
         if self._found_url:
             return self._found_url
         now = time.monotonic()
@@ -393,7 +395,7 @@ class Engine:
         self._find_after = now + 30
         self.sig_tx = label
         if url:
-            self._found_url, self.sig_how = url, "found"
+            self._found_url, self.sig_how, self._find_why = url, "found", ""
             log.info("Found the Tx on the HDMI cable: %s at %s", label, url)
         else:
             self.sig_how = "notfound" if label else ""
