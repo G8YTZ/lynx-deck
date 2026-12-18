@@ -17,7 +17,7 @@ from pathlib import Path
 FB = Path("/dev/fb0")
 SYS = Path("/sys/class/graphics/fb0")
 CACHE = Path("/var/tmp/lynx-deck-splash")
-DESIGN = 2            # change with any change to the picture: a new one is drawn
+DESIGN = 3            # change with any change to the picture: a new one is drawn
 FONTS = Path(__file__).resolve().parent.parent / "clock" / "fonts"
 F_FIG = FONTS / "italiana-latin-400-normal.woff"
 F_CAP = FONTS / "julius-sans-one-latin-400-normal.woff"
@@ -32,62 +32,10 @@ TEXT_SOFT = (150, 128, 84)
 
 
 def render(w=1920, h=1080, name=None):
-    """The boot screen as a PIL image, w x h."""
-    from PIL import Image, ImageDraw, ImageFont
-    S = 2                                           # drawn at twice the size, then reduced
-    W, H = w * S, h * S
-    sx, sy = W / 1920, H / 1080                     # the design is laid out at 1920 x 1080
-    img = Image.new("RGB", (W, H), (6, 5, 4))
-    d = ImageDraw.Draw(img)
-    # a soft lift in the middle, as behind the clock
-    for i in range(24, 0, -1):
-        k = i / 24
-        c = int(4 + 22 * (1 - k) ** 1.6)
-        d.ellipse([W / 2 - W * 0.55 * k, H / 2 - H * 0.7 * k, W / 2 + W * 0.55 * k, H / 2 + H * 0.7 * k],
-                  fill=(c, int(c * 0.95), int(c * 0.85)))
-    # the surround: fine rule, nested corner brackets, a diamond in each corner
-    fx0, fy0, fx1, fy1 = 55 * sx, 35 * sy, W - 55 * sx, H - 35 * sy
-    lw = max(1, int(S))
-    d.rectangle([fx0, fy0, fx1, fy1], outline=FRAME, width=lw)
-    for cx, cy, kx, ky in ((fx0, fy0, 1, 1), (fx1, fy0, -1, 1), (fx1, fy1, -1, -1), (fx0, fy1, 1, -1)):
-        for off, ln in ((0, 140), (12, 100), (25, 60)):
-            x, y = cx + kx * off * sx, cy + ky * off * sy
-            d.line([(x, y + ky * ln * sy), (x, y), (x + kx * ln * sx, y)], fill=BRIGHT, width=lw)
-        dx, dy, r = cx + kx * 41 * sx, cy + ky * 41 * sy, 5 * sx
-        d.polygon([(dx, dy - r), (dx + r, dy), (dx, dy + r), (dx - r, dy)], fill=BRIGHT)
-
-    def font(path, size):
-        try:
-            return ImageFont.truetype(str(path), int(size))
-        except OSError:
-            return ImageFont.load_default()
-
-    def tracked(cy, text, fnt, fill, track):
-        widths = [d.textlength(c, font=fnt) for c in text]
-        x = W / 2 - (sum(widths) + track * (len(text) - 1)) / 2
-        b = fnt.getbbox("A")
-        y = cy - (b[1] + b[3]) / 2
-        for c, cw in zip(text, widths):
-            d.text((x, y), c, font=fnt, fill=fill)
-            x += cw + track
-
-    cy = H / 2
-    tracked(cy - 40 * sy, "LYNX DECK", font(F_CAP, 118 * sy), TEXT, 40 * sx)
-    # a gold rule with a diamond at its centre and at each end
-    rw = 520 * sx
-    d.line([(W / 2 - rw / 2, cy + 62 * sy), (W / 2 + rw / 2, cy + 62 * sy)], fill=GOLD_MID, width=lw)
-    for x, r in ((W / 2, 9 * sx), (W / 2 - rw / 2, 5 * sx), (W / 2 + rw / 2, 5 * sx)):
-        y = cy + 62 * sy
-        d.polygon([(x, y - r), (x + r, y), (x, y + r), (x - r, y)], fill=GOLD)
-    tracked(cy + 128 * sy, CAPTION.upper(), font(F_CAP, 34 * sy), TEXT_SOFT, 12 * sx)
-    name = (name if name is not None else socket.gethostname()).upper()
-    for pre in ("LYNX-DECK-", "LYNXDECK-", "LYNX-DECK"):     # Lynx-Deck-GB3JT: just GB3JT
-        if name.startswith(pre) and len(name) > len(pre):
-            name = name[len(pre):]
-            break
-    if name:
-        tracked(H - 35 * sy - 72 * sy, name, font(F_CAP, 24 * sy), TEXT_SOFT, 6 * sx)
-    return img.resize((w, h), Image.LANCZOS)
+    """The boot screen: the Lynx slate (as Lynx-Tx's fallback picture),
+    titled LYNX DECK, valves warming up (18 Dec 2026)."""
+    from . import slate
+    return slate.render("LYNX DECK", w, h)
 
 
 def with_caption(base, caption):
