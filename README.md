@@ -42,6 +42,7 @@ needs, but 4K is beyond it.
 - [Station Clock Guide](docs/Station_Clock_Guide.md): The station clock, your own face and the top-of-the-hour sound
 - [Schedule Guide](docs/Schedule_Guide.md): The schedule, the programme guide and moving over from Companion
 - [Monitoring Guide](docs/Monitoring_Guide.md): SNMP for Home Assistant and the like
+- [Beta notes](docs/BETA.md): What's new in the beta branch, and how to move to it
 
 ## Quick start
     sudo apt install -y git mpv ffmpeg python3-yaml python3-fastapi \
