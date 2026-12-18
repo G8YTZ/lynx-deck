@@ -30,6 +30,19 @@ class PlayerUnavailable(Exception):
     """The player is wedged or restarting - the command cannot be honoured."""
 
 
+def tx_signal_url(value):
+    """The Tx's address as typed (192.168.40.100, lynx-tx.local, or a full
+    http://host:port) to the switcher's URL: http:// and port 8090 added."""
+    v = (value or "").strip().rstrip("/")
+    if not v:
+        return ""
+    if not re.match(r"https?://", v):
+        v = "http://" + v
+    if not re.search(r"(:\d{1,5}|\])$", v.split("://", 1)[1]) or v.endswith("]"):
+        v += ":8090"
+    return v
+
+
 class Engine:
     def __init__(self, cfg, library, player=None):
         self.cfg = cfg
@@ -353,7 +366,7 @@ class Engine:
     # clip is 5.1 or stereo: the Deck tells the Tx, at each clip and every
     # watchdog tick after (the Tx stops believing a source that goes quiet).
     async def _signal_tx(self, clip=None, changed=False):
-        url = (self.cfg.tx_signal or "").strip().rstrip("/")
+        url = tx_signal_url(self.cfg.tx_signal)
         if not url or self.cfg.output == "srt" or self.cfg.hdmi_channels != "5.1":
             self.sig_state = ""
             return

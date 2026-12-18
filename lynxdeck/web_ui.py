@@ -158,9 +158,9 @@ PAGE = r"""<!doctype html>
           <option value="5.1">5.1 - always six channels (a Lynx-Tx in 5.1 mode)</option>
         </select>
         <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
-      <tr id="r-set-txsignal"><th>Tell the Tx each clip's sound</th><td>
-        <input type="text" id="set-txSignal" size="30" placeholder="http://192.168.40.100:8090">
-        <span class="muted">(5.1 only: the Tx's switcher; it then sends 2.0 for stereo clips)</span></td></tr>
+      <tr id="r-set-txsignal"><th>Tx address</th><td>
+        <input type="text" id="set-txSignal" size="20" placeholder="192.168.40.100">
+        <span class="muted">(the Lynx-Tx's IP address; in 5.1 the Deck tells it each clip's sound, so stereo clips go out 2.0)</span></td></tr>
       <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
         <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
         <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>

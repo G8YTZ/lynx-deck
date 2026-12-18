@@ -104,10 +104,16 @@ class State:
                 if typed not in ("stereo", "5.1", "clip"):
                     raise ValueError("hdmiSound must be stereo or 5.1")
             if key == "txSignal":
-                typed = typed.strip().rstrip("/")
+                # Just the Tx's address (192.168.40.100 or lynx-tx.local);
+                # the Deck adds http:// and the switcher's port, 8090. A
+                # full http://host:port still works, and is kept short if
+                # it is the usual one.
                 import re as _re
-                if typed and not _re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+:\d{1,5}", typed):
-                    raise ValueError("txSignal must be http://host:port (the Tx's switcher, port 8090), or empty")
+                typed = typed.strip().rstrip("/")
+                typed = _re.sub(r"^http://", "", typed)
+                typed = _re.sub(r":8090$", "", typed)
+                if typed and not _re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?|\[[0-9A-Fa-f:]+\](:\d{1,5})?", typed):
+                    raise ValueError("txSignal must be the Tx's IP address or name, such as 192.168.40.100 (or empty)")
             if key == "srtUri":
                 typed = typed.strip()
                 import re

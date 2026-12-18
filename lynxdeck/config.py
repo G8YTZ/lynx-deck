@@ -55,8 +55,8 @@ class Config:
     hdmi_channels: str = "stereo"
     # Lynx signalling: in 5.1 the HDMI sound stays a constant six channels,
     # so the Deck tells the Tx each clip's own sound (5.1 or stereo) over the
-    # network: the Tx's switcher control port, such as
-    # http://192.168.40.100:8090 ("" = do not tell). 17 Dec 2026.
+    # network: just the Tx's address, such as 192.168.40.100 (the Deck adds
+    # http:// and the switcher's port, 8090; "" = do not tell). 17 Dec 2026.
     tx_signal: str = ""
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
