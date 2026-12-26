@@ -5,6 +5,7 @@ Everything a repeater makes its own lives in clock_dir (default
 
   sounds/hour_1.mp3 .. hour_12.mp3   announcements, as uploaded
   sounds/music.<ext>                  music for 59:30 (optional)
+  junction/surround_01.flac ..        the same in 5.1, if the music is in 5.1
   junction/junction_01.flac ..        built from the above by make_junction.py (lossless)
 
 The face is drawn by make_clock.py with the station's call sign, town and web
@@ -55,6 +56,31 @@ def _slot_files(cfg, slot):
     return [p for p in d.glob(base + ".*") if p.suffix.lower() in AUDIO_EXT] if d.is_dir() else []
 
 
+# The junction's sound: from 30 s before the hour, 38 s long (clock.lua and
+# make_junction.py have the same figures).
+JUNCTION_AHEAD, JUNCTION_LENGTH = 30.0, 38.0
+# Tell the Tx "5.1" this long before: it takes a second or so to change (the
+# picture gives its spare bits back first), all of it in silence.
+TELL_AHEAD = 4.0
+
+
+def is_face(clip):
+    return clip is not None and clip.kind == "still" and clip.path.stem.lower().endswith("clock")
+
+
+def surround_due(cfg, now=None, period=3600):
+    """Is the clock's sound 5.1 now, or about to be? True from TELL_AHEAD
+    before the junction until it ends, if this hour has one in 5.1."""
+    now = (time.time() if now is None else now) + float(cfg.clock_offset or 0)
+    mark = now + JUNCTION_AHEAD + TELL_AHEAD
+    lt = time.localtime(mark)
+    into = (lt.tm_min * 60 + lt.tm_sec + mark % 1) % period      # since TELL_AHEAD before the start
+    if into >= TELL_AHEAD + JUNCTION_LENGTH + max(0.0, float(cfg.audio_delay or 0)):
+        return False
+    hour = time.localtime(mark - into + 1).tm_hour % 12 or 12
+    return (junction_dir(cfg) / f"surround_{hour:02d}.flac").is_file()
+
+
 def status(cfg):
     hours = [h for h in range(1, 13) if _slot_files(cfg, h)]
     music = _slot_files(cfg, "music")
@@ -62,6 +88,7 @@ def status(cfg):
     return {
         "hours": hours,
         "music": music[0].name if music else None,
+        "surround": len(list(junction_dir(cfg).glob("surround_*.flac"))) == 12,
         "built": time.strftime("%d %b %Y %H:%M", time.localtime(built[0].stat().st_mtime))
                  if len(built) == 12 else None,
         "using": "this Deck's own" if len(built) == 12 else "the generic pips",
