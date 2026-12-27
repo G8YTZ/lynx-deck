@@ -19,12 +19,6 @@ If the Deck feeds a Lynx-Tx, update the Tx too and run its installer once (see t
 3. The line under the setting says what the device on the cable takes and what is going out, for example "LYNX GB3JT HD takes up to 8 channels: sending 5.1".
 4. In Automatic the sound on the cable is a constant six channels: changing format per clip made a Lynx-Tx's HDMI receiver re-lock. The Deck follows a change of device on the cable after it has held for about 30 s (to 5.1) or 60 s (to stereo), so a passing change does nothing.
 
-### The station clock in 5.1
-
-1. Upload clock music with six channels and a Deck sending 5.1 plays it in 5.1, with the pips and announcement in the centre. Decks sending stereo are unchanged.
-2. The Tx is told "5.1" from 59:26 until the announcement is over, then "2.0".
-3. Music uploaded before this version needs uploading once more: the 5.1 sounds are built when it arrives.
-
 ### Finding the Tx
 
 1. **Tx address:** Leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into: it reads the Tx's name off the cable and finds the Tx on the network. Or type the Tx's IP address (no `http://` or port needed).

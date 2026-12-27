@@ -116,13 +116,6 @@ part way through, the sound joins at the right point.
 - **Same level as the speech.**
 - **A name containing "music",** for example `lillibullero_music.wav`.
 - **Rights:** Use only music you have permission to broadcast.
-- **In 5.1:** Upload a six-channel file (a 5.1 WAV or FLAC, for example) and a
-  Deck sending 5.1 plays it in 5.1, with the pips and announcement in the centre.
-  The panel then says "(5.1)" after the music. A Deck sending stereo plays the
-  same music folded down, so one file does for both.
-- **Telling the Tx:** With a Lynx-Tx, the Deck tells it "5.1" at 59:26, in the
-  silence, and "2.0" again after the announcement. Put the clock up by 59:25 at
-  the latest, so the change is over before the music.
 
 ### Uploading
 

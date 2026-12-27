@@ -329,8 +329,7 @@ and kept in `/srv/lynxdeck/clock`, outside the code, so updates never touch it:
   (`20_GB3OO_Clock.png`, say). Give it a number after your other clips.
 - **Announcements and music:** drop the twelve announcements (names ending 1
   to 12) and the music (a name containing "music") on the panel. The Deck builds
-  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`). Music in
-  5.1 is played in 5.1 by a Deck sending 5.1 (pips and announcement in the centre).
+  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`).
 
 A Deck with none of that uses the generic files in `clock/`: `Generic_Clock.png`
 and the pips alone, with no music or announcement. The face and sound builders

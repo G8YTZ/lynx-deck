@@ -543,7 +543,7 @@ async function loadClock() {
   const hours = c.hours.length === 12 ? 'all twelve hours'
     : c.hours.length ? 'hours ' + c.hours.join(', ') : 'none yet';
   document.getElementById('ckstatus').innerHTML =
-    `Announcements: ${hours}. Music: ${c.music ? c.music + (c.surround ? ' (5.1)' : '') +
+    `Announcements: ${hours}. Music: ${c.music ? c.music +
       ' <a class="link" onclick="delClockSound(\'music\')">remove</a>' : 'none'}.` +
     ` Sounds in use: ${c.using}${c.built ? ' (built ' + c.built + ')' : ''}.`;
 }

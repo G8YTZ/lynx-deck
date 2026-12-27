@@ -20,7 +20,6 @@ from . import dog
 from .player import Mpv, PlayerError, PlayerTimeout
 from . import txfind
 from . import sink
-from . import station_clock
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +69,6 @@ class Engine:
         self._watchdog = None
         self._probe_failures = 0
         self._snd_bad = 0                # watchdog checks with the HDMI sound jammed
-        self._clock51 = False            # the clock's 5.1 junction is on, or about to be
         self._sig_fail = False           # last Lynx signal to the Tx failed
         self.sig_state = ""              # badge: "2.0", "5.1", "unreachable", "notfound" or ""
         self.sig_tx = ""                 # the Tx's name (callsign) when found
@@ -378,10 +376,6 @@ class Engine:
             await asyncio.sleep(self.cfg.poll_interval)
             if self._restart_lock.locked() or self.player.proc is None:
                 continue
-            due = await self._clock_surround()
-            if due != self._clock51:
-                self._clock51 = due
-                self._spawn(self._signal_tx(changed=True))
             try:
                 if self.status == "play":
                     self.position = await self.player.get_time()
@@ -395,22 +389,6 @@ class Engine:
     # knocked a Lynx-Tx's receiver over), so the stream cannot say whether a
     # clip is 5.1 or stereo: the Deck tells the Tx, at each clip and every
     # watchdog tick after (the Tx stops believing a source that goes quiet).
-    async def _clock_surround(self, clip=None):
-        """The station clock is a still, so stereo, except round the top of
-        the hour when its music is in 5.1. The Tx is told a few seconds
-        ahead, in the silence, and back to stereo after the announcement."""
-        clip = clip or self.library.get(self.clip_id)
-        # by the player, not our status: that reads "stopped" once a still
-        # set to hold has been up for its duration, with the clock still
-        # running and its sound still to come
-        if getattr(self.player, "paused", True) or not getattr(self.player, "hdmi51", False) \
-                or not station_clock.is_face(clip):
-            return False
-        period = 3600
-        with contextlib.suppress(PlayerError, TypeError, ValueError):   # tools/clock-test.py: every minute
-            period = int(float(await self.player.get("user-data/lynxclock/period", 3600)))
-        return station_clock.surround_due(self.cfg, period=max(60, period))
-
     async def _tx_url(self):
         """The Tx's switcher URL: typed in Settings, or found (the Tx named
         in the EDID on the HDMI cable, matched to its network announcement).
@@ -454,7 +432,7 @@ class Engine:
             self.sig_state = "notfound" if self.sig_how == "notfound" else ""
             return
         clip = clip or self.library.get(self.clip_id)
-        ch = 6 if (clip and clip.ach > 2) or await self._clock_surround(clip) else 2
+        ch = 6 if clip and clip.ach > 2 else 2
         body = json.dumps({"lynx": 1, "type": "sound", "input": "cam", "channels": ch,
                            "src": socket.gethostname(), "clip": clip.name if clip else "",
                            "ttl": 6}).encode()
