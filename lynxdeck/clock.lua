@@ -238,7 +238,29 @@ end
 -- second ahead); the black stays until the next clip's picture replaces it.
 local fade_out = nil      -- {start, seconds}
 
+-- The same for a programme about to give way to the clock: its picture to
+-- black and its sound down with it. The sound comes back up once the next
+-- file is loaded, and after a few seconds whatever happens: a cut that never
+-- came must not leave the Deck dark or silent.
+local prog_fade = nil     -- {start, seconds}
+local prog_volume = nil   -- the volume to put back
+local prog_guard = nil
+
+local function volume_back()
+    if prog_guard then prog_guard:kill(); prog_guard = nil end
+    if prog_volume then mp.set_property_number("volume", prog_volume); prog_volume = nil end
+end
+
 local function draw()
+    if prog_fade then
+        local k = math.min(1, (mp.get_time() - prog_fade[1]) / prog_fade[2])
+        if prog_volume then                      -- mpv's volume is a cube law: an even fade
+            mp.set_property_number("volume", prog_volume * (1 - k) ^ (1 / 3))
+        end
+        overlay.data = black(math.floor(255 * (1 - k)))
+        overlay:update()
+        return
+    end
     local _, h, m, s = wall()
     if h and fading ~= "black" then junction(h, m, s) end
     if fading == "black" or not h then
@@ -288,6 +310,14 @@ end
 local showing = false
 
 mp.register_event("file-loaded", function()
+    if prog_volume or prog_fade then
+        volume_back()
+        if prog_fade then                        -- some other clip came instead
+            prog_fade = nil
+            timer:kill()
+            overlay:remove()
+        end
+    end
     if is_face(mp.get_property("filename")) then
         if not base_wall then calibrate() end
         showing, fading = true, "black"
@@ -321,8 +351,29 @@ end)
 -- the screen before this script paints over it, and the clock flashes up at
 -- full brightness and then fades in from black (Justin, 25 Nov 2026).
 mp.register_script_message("lynxclock-black", function()
+    prog_fade = nil
     fade_out = nil
     fading = "black"
+    timer:resume()
+    draw()
+end)
+
+mp.register_script_message("lynxclock-fadeprogramme", function(secs)
+    if showing or prog_fade then return end
+    secs = math.max(0.1, tonumber(secs) or 1)
+    volume_back()
+    prog_volume = mp.get_property_number("volume")
+    prog_fade = { mp.get_time(), secs }
+    prog_guard = mp.add_timeout(secs + 4, function()
+        prog_guard = nil
+        volume_back()
+        if prog_fade then
+            prog_fade = nil
+            timer:kill()
+            overlay:remove()
+            mp.msg.warn("programme faded, but no cut followed: picture and sound back")
+        end
+    end)
     timer:resume()
     draw()
 end)
