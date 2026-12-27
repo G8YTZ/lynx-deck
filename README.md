@@ -309,7 +309,7 @@ effect at once. The clock fades up from black over half a second when it is
 called up, so the face and hands always arrive together.
 
 At the top of the hour, while the clock is playing (not just cued), it adds
-the sound: music from 59:30 (20 s), the six pips (short ones on :55 to :59, the
+the sound: music from 59:33 (20 s), the six pips (short ones on :55 to :59, the
 long one starting exactly on the hour) and the time announcement after it. It
 runs on the clock's own time, offset included, so the long pip goes out with
 the minute hand on 12. Called up part way through, it joins at the right point.

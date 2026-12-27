@@ -4,7 +4,7 @@ Everything a repeater makes its own lives in clock_dir (default
 /srv/lynxdeck/clock), outside the code, so updates never touch it:
 
   sounds/hour_1.mp3 .. hour_12.mp3   announcements, as uploaded
-  sounds/music.<ext>                  music for 59:30 (optional)
+  sounds/music.<ext>                  music for 59:33 (optional)
   junction/junction_01.flac ..        built from the above by make_junction.py (lossless)
 
 The face is drawn by make_clock.py with the station's call sign, town and web

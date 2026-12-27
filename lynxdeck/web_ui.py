@@ -186,7 +186,7 @@ PAGE = r"""<!doctype html>
     </div>
     <div class="muted" id="ckstatus" style="margin-top:8px"></div>
     <div class="muted">Pips from :55, the long pip on the hour, the announcement after it;
-      music from 59:30 (20 s). The clock must be playing, not just cued.</div>
+      music from 59:33 (20 s). The clock must be playing, not just cued.</div>
   </div>
 
   <div class="panel">

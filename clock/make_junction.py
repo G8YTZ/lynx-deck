@@ -6,7 +6,7 @@ as lossless FLAC: the announcements and music are decoded once to place them
 in time and never re-encoded with a lossy codec (an AAC pass added audible
 quantising noise to the announcements; Justin, 20 Nov 2026):
 
-  59:30  music (Lillibullero, 20 s; silence until the recording arrives)
+  59:33  music (Lillibullero, 20 s; ends 2 s before the pips)
   59:55  five short pips, 0.1 s each, on :55 :56 :57 :58 :59
   00:00  the long pip, 0.5 s; its start is the hour (Greenwich Time Signal)
   00:01  the time announcement for the new hour
@@ -30,7 +30,7 @@ import numpy as np
 RATE = 48000
 LENGTH = 38.0                 # seconds from 59:30 (room for a long
                               # announcement, and for the sound delay)
-MUSIC_AT, MUSIC_MAX = 0.0, 20.0
+MUSIC_AT, MUSIC_MAX = 3.0, 20.0     # 59:33 to 59:53 (G8YTZ, 27 Dec 2026: 5 s before the pips was too long)
 PIPS_AT = [25.0, 26.0, 27.0, 28.0, 29.0]   # :55 to :59
 LONG_AT = 30.0                # 00:00:00
 SHORT, LONG = 0.1, 0.5
@@ -79,7 +79,7 @@ def announcements(folder):
 def main():
     ap = argparse.ArgumentParser(description="Build the twelve top-of-the-hour sounds.")
     ap.add_argument("announcements", nargs="?", help="folder of announcements ..1 to ..12")
-    ap.add_argument("--music", help="music for 59:30 (cut to 20 s with a fade if longer)")
+    ap.add_argument("--music", help="music for 59:33 (cut to 20 s with a fade if longer)")
     ap.add_argument("--out", default=str(Path(__file__).with_name("junction")))
     a = ap.parse_args()
     found = announcements(a.announcements)
