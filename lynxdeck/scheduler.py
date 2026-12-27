@@ -245,15 +245,15 @@ class Scheduler:
     async def _fade_programme(self, cut, entry, now):
         """Going to the clock: fade the programme, picture and sound, as the
         clock itself is faded, not chopped to black (G8YTZ, 27 Dec 2026)."""
-        if self._faded_for == cut or self.cfg.output == "srt" or not is_clock(entry["clip"]) \
-                or self.clip_id(entry["clip"]) is None:
-            return
-        clip = self.engine.library.get(self.engine.clip_id)
-        if clip is None or is_clock(clip.path.name):
-            return
-        self._faded_for = cut
-        left = max(0.1, (cut - now).total_seconds())
-        try:
+        try:                              # a fade must never stop the schedule
+            if self._faded_for == cut or getattr(self.cfg, "output", "hdmi") == "srt" \
+                    or not is_clock(entry["clip"]) or self.clip_id(entry["clip"]) is None:
+                return
+            clip = self.engine.library.get(self.engine.clip_id)
+            if clip is None or is_clock(clip.path.name):
+                return
+            self._faded_for = cut
+            left = max(0.1, (cut - now).total_seconds())
             # the DOG sits above the fade, so it goes first
             await self.engine.player.hide_dog()
             await self.engine.player.command("script-message", "lynxclock-fadeprogramme", f"{left:.2f}")
