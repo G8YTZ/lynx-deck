@@ -4,7 +4,7 @@ Everything a repeater makes its own lives in clock_dir (default
 /srv/lynxdeck/clock), outside the code, so updates never touch it:
 
   sounds/hour_1.mp3 .. hour_12.mp3   announcements, as uploaded
-  sounds/music.<ext>                  music for 59:30 (optional)
+  sounds/music.<ext>                  music for 59:33 (optional)
   junction/surround_01.flac ..        the same in 5.1, if the music is in 5.1
   junction/junction_01.flac ..        built from the above by make_junction.py (lossless)
 

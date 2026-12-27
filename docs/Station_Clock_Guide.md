@@ -8,7 +8,7 @@ top of every hour.
   over a clock-face still while it is on screen.
 - **Your station's face:** Call sign, town and web address on the face, made
   by the Deck from its web page.
-- **The top of the hour:** Music from 59:30, the six pips, then your
+- **The top of the hour:** Music from 59:33, the six pips, then your
   announcement ("It's eleven o'clock on GB3OO"), all timed to the clock.
 - **Allows for the delay to air:** The clock runs a few seconds ahead so that
   viewers see and hear the right time.
@@ -88,8 +88,8 @@ While the clock is playing, at every hour:
 
 | Time | What you hear |
 |---|---|
-| 59:30 to 59:50 | Your music (20 s), if you have uploaded some |
-| 59:50 to 59:55 | Silence |
+| 59:33 to 59:53 | Your music (20 s), if you have uploaded some |
+| 59:53 to 59:55 | Silence |
 | 59:55 to 59:59 | Five short pips, 0.1 s each, on each second |
 | 00:00 | The long pip, 0.5 s. Its start is the hour. |
 | 00:01 | Your time announcement for the new hour |
@@ -158,7 +158,7 @@ software, so updates never touch it.
    off air.
 4. Upload the twelve announcements and the music. The panel should show all
    twelve hours and the music.
-5. Leave the clock up over an hour: music at 59:30, pips from 59:55, the long
+5. Leave the clock up over an hour: music at 59:33, pips from 59:55, the long
    pip as the minute hand reaches 12, then the announcement.
 6. Leave it up over a second hour: it should do the same without help.
 7. Put it up at about 59:40: the sound should join part way, in time.
