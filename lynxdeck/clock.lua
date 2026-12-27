@@ -8,6 +8,8 @@
 --
 -- Settings come from Lynx Deck with:  script-message lynxclock <offset s> <tick yes|no> <sounds dir>
 --   offset: show the time this far ahead (the coding and transmission delay)
+--   and then: the sound delay, and yes|no for sending 5.1 (surround_HH.flac is
+--   then played where there is one: 5.1 music, pips and voice in the centre)
 --   tick:   second hand steps once a second instead of sweeping
 -- For testing:  --script-opts=lynxclock-fixed=10:09:32  freezes the time;
 --                --script-opts=lynxclock-start=10:59:20  runs it from there.
@@ -165,6 +167,7 @@ local PERIOD = 3600
 local testing = false
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("[^/]*$", "")
 local generic_dir = here .. "../clock/junction/"   -- pips only, for any Deck
+local surround = false                             -- this Deck is sending 5.1 (Lynx Deck tells us)
 local own_dir = nil                                -- this Deck's own (Lynx Deck tells us)
 local bed_track, junction_track, fired_for, warned_for, check_at = nil, nil, nil, nil, nil
 
@@ -210,6 +213,11 @@ local function junction(h, m, s)
     -- this Deck's own first, then the generic ones; lossless .flac, or the
     -- .m4a that 1.6 and 1.7 built until the sounds are rebuilt
     local file = nil
+    if surround and own_dir then                 -- 5.1, where the music came in 5.1
+        local path = string.format("%ssurround_%02d.flac", own_dir, hour)
+        local f = io.open(path, "rb")
+        if f then f:close(); file = path end
+    end
     for _, dir in ipairs({ own_dir or "", generic_dir }) do
         for _, ext in ipairs({ "flac", "m4a" }) do
             local path = string.format("%sjunction_%02d.%s", dir, hour, ext)
@@ -355,7 +363,8 @@ mp.register_script_message("lynxclock-recalibrate", function()
     mp.msg.info("clock step reported: recalibrating")
 end)
 
-mp.register_script_message("lynxclock", function(off, tk, dir, delay)
+mp.register_script_message("lynxclock", function(off, tk, dir, delay, six)
+    surround = six == "yes"
     sound_delay = tonumber(delay) or 0
     offset = tonumber(off) or 0
     tick = tk == "yes"
