@@ -107,7 +107,7 @@ PAGE = r"""<!doctype html>
 </main>
 <script>
 const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-let entries = [], clips = [];
+let entries = [], clips = [], drawnClips = null;
 
 async function api(path, method='GET', body) {
   const opt = { method, headers: {} };
@@ -151,6 +151,7 @@ function drawDays(sel) {
 }
 
 function drawClips(sel) {
+  drawnClips = clips.join('\n');
   document.getElementById('f-clip').innerHTML = '<option value="">(choose a clip)</option>' +
     clips.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('') +
     (sel && !clips.includes(sel) ? `<option selected>${esc(sel)}</option>` : '');
@@ -213,6 +214,10 @@ async function load() {
   const s = await api('/schedule/entries');
   entries = s.entries;
   clips = (await api('/media/workingset')).workingset.map(c => c.name);
+  // The form is drawn before the clip list arrives: fill its list now, and
+  // again when the library changes, keeping the choice made. Only then, or
+  // an open list would close under the mouse every 15 s (28 Dec 2026).
+  if (clips.join('\n') !== drawnClips) drawClips(document.getElementById('f-clip').value);
   document.getElementById('nowline').innerHTML = s.now
     ? `${esc(s.now.title || s.now.clip)} <span class="muted">since ${esc(s.now.at)}</span>`
     : 'nothing scheduled yet';
