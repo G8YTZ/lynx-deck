@@ -13,17 +13,17 @@ mpv reports the output as drm_prime[rpi4_10] - the decoder's own frames going
 straight to an overlay plane. Roughly 20% CPU on a Pi 4 at 1080p HEVC; the
 copy variants cost nearly 200%.
 
-A note on frame counters: on this path mpv's frame-drop-count rises steadily
-even on a still image, because the video never passes through mpv's renderer
-and it cannot verify presentations. The meaningful counters are
-decoder-frame-drop-count and vo-delayed-frame-count, both of which stay at
-zero when all is well. Health reporting uses those.
+Frame counters (health reporting): frame-drop-count, decoder-frame-drop-count
+and vo-delayed-frame-count. None should climb while a clip plays.
 """
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
+
+from . import sink
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,31 @@ class Mpv:
 
     # ----- process lifecycle ----------------------------------------------
 
+    def _drm_mode(self):
+        """The HDMI mode to ask for: drm_mode if the screen on the cable
+        offers it, else the same size at 50 or 25, else "" for the screen's
+        own choice, as before. Without this mpv took the screen's preferred
+        mode whatever drm_mode said: 60 into GB3OO's ATEM, so 25p clips went
+        out twice, twice, three times, and jerked (G8YTZ, 29 Dec 2026)."""
+        m = re.fullmatch(r"(\d+)x(\d+)@([\d.]+)", str(self.cfg.drm_mode or ""))
+        try:
+            modes = sink.cable_modes()
+        except Exception as e:
+            log.warning("HDMI mode: the screen's list cannot be read (%s): its own choice", e)
+            return ""
+        if not m or not modes:
+            return ""
+        w, h = int(m.group(1)), int(m.group(2))
+        for fps in dict.fromkeys((round(float(m.group(3))), 50, 25)):
+            if (w, h, fps) in modes:
+                mode = f"{w}x{h}@{fps}"
+                if mode != self.cfg.drm_mode:
+                    log.warning("HDMI mode: %s is not offered by the screen: %s instead",
+                                self.cfg.drm_mode, mode)
+                return mode
+        log.warning("HDMI mode: %s is not offered by the screen: its own choice", self.cfg.drm_mode)
+        return ""
+
     def build_args(self):
         return [
             "mpv", "--idle=yes", "--keep-open=always",
@@ -65,6 +90,7 @@ class Mpv:
             f"--drm-draw-plane={self.cfg.drm_draw_plane}",
             f"--drm-drmprime-video-plane={self.cfg.drm_video_plane}",
             f"--drm-connector={self.cfg.drm_connector}",
+            *([f"--drm-mode={mode}"] if (mode := self._drm_mode()) else []),
             # mpv's simplest drawing: the video is on a plane of its own, so
             # its renderer has only the DOG and clock to draw. With its full
             # renderer a Pi 4 dropped one picture in three (82 in 10 s, at
