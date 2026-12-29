@@ -164,24 +164,33 @@ def find_tx():
                                     f" ({len(txs)} other Lynx-Tx found)")
 
 
-def ask_replug(src=""):
+def ask_replug(src="", typed=""):
     """The ROCK's own default EDID ('RK-UHD') on the cable: a Lynx-Tx whose
     own EDID this Pi has not read (the Pi keeps what it read until a
-    hot-plug). Ask the one Lynx-Tx on the network to re-present its EDID,
-    as pulling the cable would. (asked, why)."""
+    hot-plug). Ask the Tx to re-present its EDID, as pulling the cable would:
+    the one whose address is typed in Settings, else the one Lynx-Tx on the
+    network. The typed one first, because a Tx on another subnet or VLAN
+    never answers the network question (GB3JT, 29 Dec 2026: the Deck on
+    192.168.40.x knew the Tx's address, 192.168.0.65, yet could not ask, and
+    stayed on stereo). (asked, why)."""
     import urllib.parse
     import urllib.request
-    txs = browse()
-    if len(txs) != 1:
+    txs = [] if typed else browse()
+    if not typed and len(txs) != 1:
         return False, (f"{len(txs)} Lynx-Tx on the network: not asking"
                        if txs else "no Lynx-Tx answered on the network")
-    t = txs[0]
-    url = f"http://{t['addr']}:{t['port']}/replug?src={urllib.parse.quote(src)}"
+    if typed:
+        base = where = typed
+    else:
+        t = txs[0]
+        base = f"http://{t['addr']}:{t['port']}"
+        where = f"{t['txt'].get('call') or t['name']} at {t['addr']}"
+    url = f"{base}/replug?src={urllib.parse.quote(src)}"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"),
                                     timeout=3) as r:
             r.read()
-        return True, f"asked {t['txt'].get('call') or t['name']} at {t['addr']}"
+        return True, f"asked {where}"
     except Exception as exc:
-        return False, f"{t['addr']} did not do it ({exc})"
+        return False, f"{where} did not do it ({exc})"
 
