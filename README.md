@@ -176,11 +176,11 @@ but copies every frame back through system memory, costing nearly 200%.
 Note that `--hwdec=drm` requires `--vo=gpu`; it will not work with `--vo=drm`.
 
 ## Frame counters
-On the overlay path mpv's `frame-drop-count` rises steadily even on a still
-image, because the video bypasses mpv's renderer and it cannot verify
-presentations. Ignore it. The meaningful counters, exposed at
-`/player/health`, are `decoder-frame-drop-count` and `vo-delayed-frame-count`;
-both stay at zero when all is well.
+`/player/health` gives mpv's `frame-drop-count` (`droppedFrames`),
+`decoder-frame-drop-count` (`decoderDrops`) and `vo-delayed-frame-count`
+(`lateFrames`). None should climb while a clip plays. Until 29 Dec 2026 this
+said to ignore the first; it was right, and a Pi 4 was dropping one picture in
+three until `--gpu-dumb-mode=yes`.
 
 ## Status and settings panels
 The web UI shows what the deck is actually doing rather than what the config

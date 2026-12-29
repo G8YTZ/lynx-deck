@@ -65,6 +65,12 @@ class Mpv:
             f"--drm-draw-plane={self.cfg.drm_draw_plane}",
             f"--drm-drmprime-video-plane={self.cfg.drm_video_plane}",
             f"--drm-connector={self.cfg.drm_connector}",
+            # mpv's simplest drawing: the video is on a plane of its own, so
+            # its renderer has only the DOG and clock to draw. With its full
+            # renderer a Pi 4 dropped one picture in three (82 in 10 s, at
+            # 1080p25 and at 1080p50 alike; 0 with this), seen as jerky
+            # scrolling (G8YTZ, 29 Dec 2026).
+            "--gpu-dumb-mode=yes",
             "--fullscreen", "--no-osc", "--osd-level=0",
             "--no-input-default-bindings", "--input-vo-keyboard=no",
             "--input-terminal=no", "--really-quiet",
@@ -305,12 +311,14 @@ class Mpv:
         return True
 
     async def health(self):
-        """The counters that actually mean something on the overlay path.
+        """The player's own counters. All stay put when all is well.
 
-        frame-drop-count is not one of them: it rises even on a still image,
-        because the video bypasses mpv's renderer entirely.
+        frame-drop-count was left out until 29 Dec 2026, thought meaningless
+        on the overlay path. It was right: 8 pictures a second were being
+        dropped, and the Lynx-Tx on the cable measured the same.
         """
         return {
+            "droppedFrames": await self.get("frame-drop-count", 0),
             "decoderDrops": await self.get("decoder-frame-drop-count", 0),
             "lateFrames": await self.get("vo-delayed-frame-count", 0),
         }
