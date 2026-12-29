@@ -25,7 +25,7 @@ echo "  repo:  $REPO"
 
 # --- the things the deck needs ---------------------------------------------
 missing=()
-for cmd in mpv ffprobe python3 git; do
+for cmd in mpv ffprobe python3 git srt-live-transmit; do
   command -v "$cmd" >/dev/null || missing+=("$cmd")
 done
 python3 -c "import yaml" 2>/dev/null || missing+=("python3-yaml")
@@ -35,7 +35,7 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo
   echo "Missing: ${missing[*]}"
   echo "Install them with:"
-  echo "  sudo apt install -y git mpv ffmpeg python3-yaml python3-fastapi python3-uvicorn python3-numpy python3-pil libdrm-tests"
+  echo "  sudo apt install -y git mpv ffmpeg srt-tools python3-yaml python3-fastapi python3-uvicorn python3-numpy python3-pil libdrm-tests"
   exit 1
 fi
 
@@ -103,14 +103,11 @@ else
 fi
 echo
 
-if ! grep -q 'video=HDMI' /boot/firmware/cmdline.txt 2>/dev/null; then
-  echo "NOTE: no HDMI mode is set at boot, so the monitor's own preference"
-  echo "      wins - usually 60 Hz. For a 1080p25 or 1080p50 plant, add the"
-  echo "      matching line to /boot/firmware/cmdline.txt (one line) and reboot:"
-  echo
-  echo "  sudo sed -i '1 s/\$/ video=HDMI-A-1:1920x1080@50e/' /boot/firmware/cmdline.txt"
-  echo
+# --- the boot screen: LYNX DECK, loading, instead of kernel text ------------
+if bash "$REPO/scripts/setup_splash.sh"; then :; else
+  echo "WARNING: could not set up the boot screen; the Deck works without it."
 fi
+echo
 
 sleep 2
 systemctl --no-pager status lynx-deck | head -6

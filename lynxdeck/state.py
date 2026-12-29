@@ -23,6 +23,12 @@ EDITABLE = {
     "clockTown": ("clock_town", str),
     "clockWeb": ("clock_web", str),
     "clockClip": ("clock_clip", int),
+    "output": ("output", str),
+    "srtUri": ("srt_uri", str),
+    "srtAudio": ("srt_audio", str),
+    "hdmiSound": ("hdmi_channels", str),
+    "txSignal": ("tx_signal", str),
+    "syslogServer": ("syslog_server", str),
 }
 
 
@@ -58,6 +64,12 @@ class State:
     def save(self, changes):
         """Validate, apply to the live config, and write to disk."""
         applied = {}
+        if "output" in changes:
+            out = str(changes["output"]).strip().lower()
+            if out not in ("hdmi", "srt"):
+                raise ValueError("output must be hdmi or srt")
+            if out == "srt" and not str(changes.get("srtUri", self.cfg.srt_uri)).strip():
+                raise ValueError("set the SRT address to the Tx before choosing SRT output")
         for key, value in changes.items():
             if key not in EDITABLE:
                 raise ValueError(f"unknown setting: {key}")
@@ -82,6 +94,36 @@ class State:
                 raise ValueError(key + " is too long (40 characters at most)")
             if key == "clockClip" and not 1 <= typed <= 99:
                 raise ValueError("clockClip must be between 1 and 99")
+            if key == "output":
+                typed = typed.strip().lower()
+            if key == "srtAudio":
+                typed = typed.strip().lower()
+                if typed not in ("auto", "stereo", "5.1", "copy"):
+                    raise ValueError("srtAudio must be auto, stereo, 5.1 or copy")
+            if key == "hdmiSound":
+                typed = typed.strip().lower()
+                if typed not in ("stereo", "5.1", "clip"):
+                    raise ValueError("hdmiSound must be stereo or 5.1")
+            if key == "syslogServer":
+                from . import syslogger
+                typed = typed.strip()
+                syslogger.parse(typed)          # ValueError if not an address
+            if key == "txSignal":
+                # Just the Tx's address (192.168.40.100 or lynx-tx.local);
+                # the Deck adds http:// and the switcher's port, 8090. A
+                # full http://host:port still works, and is kept short if
+                # it is the usual one.
+                import re as _re
+                typed = typed.strip().rstrip("/")
+                typed = _re.sub(r"^http://", "", typed)
+                typed = _re.sub(r":8090$", "", typed)
+                if typed and not _re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?|\[[0-9A-Fa-f:]+\](:\d{1,5})?", typed):
+                    raise ValueError("txSignal must be the Tx's IP address or name, such as 192.168.40.100 (or empty)")
+            if key == "srtUri":
+                typed = typed.strip()
+                import re
+                if not re.fullmatch(r"srt://[A-Za-z0-9.\-\[\]:]+:\d{1,5}", typed):
+                    raise ValueError("srtUri must be srt://host:port (the Tx and its input's port)")
             setattr(self.cfg, attr, typed)
             applied[key] = typed
         merged = self.current()

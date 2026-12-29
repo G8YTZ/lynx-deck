@@ -1,0 +1,19 @@
+# The boot screen ("LYNX DECK, loading", in the station clock's Deco gold),
+# drawn on the console framebuffer early in the boot. scripts/setup_splash.sh
+# writes this unit for the account and checkout that run it.
+[Unit]
+Description=Lynx Deck boot screen
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/pi/lynx-deck
+# the display driver makes /dev/fb0 a moment into the boot: wait up to 10 s
+ExecStartPre=/bin/sh -c 'for i in $(seq 100); do [ -e /dev/fb0 ] && exit 0; sleep 0.1; done; exit 0'
+ExecStart=/usr/bin/python3 -m lynxdeck.splash
+SuccessExitStatus=1
+
+[Install]
+WantedBy=sysinit.target

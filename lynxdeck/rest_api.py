@@ -14,6 +14,8 @@ from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import __version__
+from . import sink
+from . import syslogger
 from .engine import ClipNotFound, PlayerUnavailable
 from .library import STILL_EXT, VIDEO_EXT, _probe
 from .player import PlayerError
@@ -49,6 +51,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
         return {"clipIndex": c.id, "name": c.name, "kind": c.kind,
                 "codec": c.codec, "durationSeconds": round(c.duration, 3),
                 "duration": engine.timecode(c.duration), "behaviour": c.behaviour,
+                "trimIn": c.trim_in, "trimOut": c.trim_out,
                 "dog": c.dog}
 
     # ----- pages -----
@@ -99,11 +102,74 @@ def build_app(cfg, engine, deck_server=None, state=None):
     async def output():
         """What the HDMI output is really doing, and what is playing on it."""
         info = await sysinfo.output(cfg)
+        if cfg.output == "srt" and hasattr(engine.player, "status"):
+            info["srt"] = engine.player.status()
+        # Which Tx the Deck tells, and how it knows (for Settings)
+        info["tx"] = {"how": getattr(engine, "sig_how", ""), "name": getattr(engine, "sig_tx", ""),
+                      "url": (engine._found_url if getattr(engine, "sig_how", "") == "found"
+                              else getattr(engine, "_typed_url", "")) or "",
+                      "why": getattr(engine, "_find_why", ""), "state": getattr(engine, "sig_state", ""),
+                      "active": cfg.output != "srt" and bool(getattr(engine.player, "hdmi51", False))}
+        # What the box on the cable takes, and whether 5.1 is going out
+        if cfg.output != "srt":
+            info["sink"] = await asyncio.to_thread(sink.hdmi_sink)
+            info["hdmi51"] = bool(getattr(engine.player, "hdmi51", False))
         clip = engine.library.get(engine.clip_id)
         if clip:
             info["clip"] = {"name": clip.name, "kind": clip.kind,
                             "codec": clip.codec, "behaviour": clip.behaviour}
+            info["badges"] = _badges(clip)
+            if cfg.output != "srt":
+                # In and out: the clip's own sound, and what really goes
+                # down the HDMI cable (mpv's own word for it, so a stereo
+                # fallback by the sound watchdog shows too).
+                try:
+                    p = await engine.player.get("audio-out-params") or {}
+                    n = int(p.get("channel-count") or 0)
+                except Exception:
+                    n = 0
+                if n:
+                    info["badges"]["out"] = "HDMI " + {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(n, f"{n}ch")
+                # What the Deck last told the Tx, or that it could not reach it
+                sig = getattr(engine, "sig_state", "")
+                if sig:
+                    info["badges"]["tx"] = sig
+                    info["badges"]["txname"] = getattr(engine, "sig_tx", "")
+                    info["badges"]["txhow"] = getattr(engine, "sig_how", "")
         return info
+
+    def _badges(clip):
+        """The picture and sound going out, labelled as Lynx's own bar
+        labels them (HEVC HD, AAC, AC3 5.1)."""
+        def size(h):
+            return "4K" if h >= 2000 else "HD" if h >= 1000 else "720" if h >= 700 else "SD"
+        def snd(codec, ch):
+            if not codec:
+                return None
+            name = {"aac": "AAC", "ac3": "AC3", "eac3": "E-AC3", "mp2": "MP2",
+                    "mp3": "MP3"}.get(codec, "PCM" if codec.startswith("pcm") else codec.upper())
+            # always the channels (G8YTZ, 14 Dec 2026: "tell me how many")
+            lay = {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(ch, f"{ch}ch" if ch else "")
+            return f"{name} {lay}".strip()
+        srt = cfg.output == "srt" and hasattr(engine.player, "_house_mode")
+        if clip.kind == "still":
+            if srt:
+                w, h = (int(x) for x in cfg.srt_size.lower().split("x"))
+                video = f"{'AVC' if engine.player._fmt().startswith('h264') else 'HEVC'} {size(h)}"
+            else:
+                video = "STILL"
+        else:
+            video = (f"{ {'hevc': 'HEVC', 'h264': 'AVC', 'mpeg2video': 'MPEG2'}.get(clip.codec, clip.codec.upper())} "
+                     f"{size(clip.height)}").strip()
+        sound = snd(clip.acodec, clip.ach)
+        if srt:
+            mode = engine.player._house_mode()
+            if mode == "stereo":
+                sound = "AAC 2.0"
+            elif mode == "surround":
+                # always which: stereo goes out as AC-3 2.0, surround as 5.1
+                sound = "AC3 5.1" if clip.ach > 2 else "AC3 2.0"
+        return {"video": video, "sound": sound}
 
     @app.get("/system/network")
     async def network():
@@ -142,17 +208,47 @@ def build_app(cfg, engine, deck_server=None, state=None):
         check(x_lynx_token)
         if state is None:
             raise HTTPException(503, "settings unavailable")
+        was_uri, was_audio = cfg.srt_uri, str(getattr(cfg, "srt_audio", "stereo"))
+        was_output = cfg.output
+        was_hdmi = str(cfg.hdmi_channels)
+        was_syslog = str(cfg.syslog_server or "")
         try:
             applied = state.save(body)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+        # (the form sends every field: act only on a real change, or each
+        # save of any setting restarted the clip on air)
+        if applied.get("srtUri") == was_uri:
+            applied.pop("srtUri")
+        if "srtAudio" in applied and applied["srtAudio"] == was_audio.lower():
+            applied.pop("srtAudio")
+        if "srtUri" in applied and hasattr(engine.player, "relink"):
+            await engine.player.relink()
+        if "srtAudio" in applied and hasattr(engine.player, "apply_audio"):
+            await engine.player.apply_audio()
         await engine.library.scan()
         engine.notify_library_changed()
         if {"clockOffset", "clockSecond"} & applied.keys():
             await engine.player.clock_settings()
+        if "syslogServer" in applied and str(cfg.syslog_server or "") != was_syslog:
+            syslogger.apply(cfg.syslog_server)
         if "audioDelay" in applied:
             await engine.player.audio_delay()
         log.info("Settings changed: %s", applied)
+        if applied.get("hdmiSound", was_hdmi) != was_hdmi and cfg.output != "srt":
+            # mpv's sound is set at its start: restart the Deck to change it
+            log.warning("HDMI sound %s -> %s: restarting the Deck", was_hdmi, cfg.hdmi_channels)
+            asyncio.get_running_loop().call_later(
+                1, lambda: subprocess.Popen(
+                    ["sudo", "/usr/bin/systemctl", "restart", "lynx-deck"]))
+            return {**state.current(), "restarting": True}
+        if applied.get("output", was_output) != was_output:
+            # the player is chosen at start-up: restart the Deck to swap it
+            log.warning("Output %s -> %s: restarting the Deck", was_output, cfg.output)
+            asyncio.get_running_loop().call_later(
+                1, lambda: subprocess.Popen(
+                    ["sudo", "/usr/bin/systemctl", "restart", "lynx-deck"]))
+            return {**state.current(), "restarting": True}
         return state.current()
 
     @app.get("/system/update")
@@ -253,14 +349,31 @@ def build_app(cfg, engine, deck_server=None, state=None):
         media = Path(cfg.media_dir)
         tmp = media / f".upload-{name}.part"
         limit = cfg.max_upload_mb * 1024 * 1024
-        written = 0
+        # Gently while a video is on air: an upload at full speed glitched
+        # GB3JT on RF over SRT (13 Dec 2026; never over HDMI). A ceiling of
+        # upload_rate_mb MB/s then, none while a still is up or the Deck is
+        # stopped, so loading a new Deck with content runs at full speed;
+        # 0: never a ceiling. The written part is flushed every 4 MB, so the
+        # card is never handed a flood of cached writes all at once.
+        rate = max(0.0, float(getattr(cfg, "upload_rate_mb", 3) or 0)) * 1e6
+
+        def video_on_air():
+            clip = engine.library.get(engine.clip_id) if engine.clip_id else None
+            return engine.status == "play" and clip is not None and clip.kind == "video"
+        written, since_sync = 0, 0
         try:
             with open(tmp, "wb") as f:
                 async for chunk in request.stream():
                     written += len(chunk)
                     if written > limit:
                         raise HTTPException(413, f"larger than {cfg.max_upload_mb} MB")
-                    f.write(chunk)
+                    await asyncio.to_thread(f.write, chunk)
+                    since_sync += len(chunk)
+                    if since_sync >= 4_000_000:
+                        since_sync = 0
+                        await asyncio.to_thread(lambda: (f.flush(), os.fdatasync(f.fileno())))
+                    if rate and video_on_air():
+                        await asyncio.sleep(len(chunk) / rate)
             if written == 0:
                 raise HTTPException(400, "empty upload")
             probe = await _probe(tmp)
@@ -443,7 +556,8 @@ def build_app(cfg, engine, deck_server=None, state=None):
             raise HTTPException(404, "no such file")
         try:
             engine.library.set_behaviour(path.name, body.get("behaviour"),
-                                         body.get("duration"), body.get("dog"))
+                                         body.get("duration"), body.get("dog"),
+                                         body.get("in"), body.get("out"))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         await engine.library.scan()

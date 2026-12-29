@@ -11,6 +11,7 @@ from .deck_protocol import DeckServer
 from .library import Library
 from .scheduler import Scheduler
 from .state import State
+from . import syslogger
 from .rest_api import serve as serve_http
 
 log = logging.getLogger("lynxdeck")
@@ -19,9 +20,14 @@ log = logging.getLogger("lynxdeck")
 async def run(cfg):
     state = State(cfg)
     state.load_into_config()
+    syslogger.apply(cfg.syslog_server)
     library = Library(cfg)
     await library.scan()
-    engine = Engine(cfg, library)
+    player = None
+    if cfg.output == "srt":
+        from .srt_player import SrtPlayer
+        player = SrtPlayer(cfg)
+    engine = Engine(cfg, library, player)
     await engine.start()
     engine.scheduler = Scheduler(cfg, engine)
     engine.scheduler.start()

@@ -46,6 +46,13 @@ PAGE = r"""<!doctype html>
   input[type=number] { background:#2a2a2a; color:var(--text); border:1px solid var(--line);
                        border-radius:5px; padding:5px 8px; width:90px; font-size:13px; }
   .warn { color:#ffb454; }
+  /* as Lynx's bar: picture blue-grey, sound grey */
+  .badge { color:#fff; font-weight:600; padding:10px 18px; border-radius:6px; font-size:15px;
+           border:1px solid transparent; line-height:normal; display:inline-block; }
+  .badge.vid { background:#304860; } .badge.snd { background:#404048; }
+  .badge.out { background:#1f5a3a; }
+  .badge.tx { background:#1f4a6a; }
+  .badge.txbad { background:#b3261e; }
   .del:hover { color:var(--red); }
   /* Red tick boxes everywhere: browsers otherwise pick their own colour
      (white on Firefox for Mac, red on Firefox for Ubuntu). */
@@ -70,11 +77,14 @@ PAGE = r"""<!doctype html>
         <span class="muted" id="fmt"></span>
       </div>
     </div>
-    <div class="row" style="margin-top:14px">
-      <button onclick="act('play')">Play</button>
-      <button class="ghost" onclick="act('stop')">Stop</button>
-      <button class="ghost" onclick="toggle('loop')">Loop: <span id="loop">off</span></button>
-      <button class="ghost" onclick="toggle('singleClip')">Single: <span id="single">off</span></button>
+    <div class="row" style="margin-top:14px; justify-content:space-between">
+      <div class="row">
+        <button onclick="act('play')">Play</button>
+        <button class="ghost" onclick="act('stop')">Stop</button>
+        <button class="ghost" onclick="toggle('loop')">Loop: <span id="loop">off</span></button>
+        <button class="ghost" onclick="toggle('singleClip')">Single: <span id="single">off</span></button>
+      </div>
+      <div class="row" id="badges"></div>
     </div>
   </div>
 
@@ -84,7 +94,8 @@ PAGE = r"""<!doctype html>
       <button class="ghost" onclick="rescan()">Rescan</button>
     </div>
     <table><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Duration</th>
-      <th>At end</th><th title="Draw the DOG over this clip">DOG</th><th></th></tr></thead>
+      <th>At end</th><th title="Draw the DOG over this clip">DOG</th>
+      <th title="Trim, as an editor: where the clip starts and ends, in seconds. Out 0 = its own end.">In / Out</th><th></th></tr></thead>
     <tbody id="clips"></tbody></table>
   </div>
 
@@ -120,6 +131,7 @@ PAGE = r"""<!doctype html>
     </div>
     <table class="kv">
       <tr><th>Output</th><td id="s-output">-</td></tr>
+      <tr id="r-srt" style="display:none"><th>SRT to the Tx</th><td id="s-srt">-</td></tr>
       <tr><th>Playing</th><td id="s-clip">-</td></tr>
       <tr><th>Controllers</th><td id="s-ctrl">-</td></tr>
       <tr><th>Network</th><td id="s-net">-</td></tr>
@@ -134,6 +146,34 @@ PAGE = r"""<!doctype html>
   <div class="panel">
     <strong>Settings</strong>
     <table class="kv" style="margin-top:8px">
+      <tr><th>Output</th><td>
+        <select id="set-output" onchange="showSrtRows()">
+          <option value="hdmi">HDMI (the DOG and clock drawn here)</option>
+          <option value="srt">SRT to a Lynx-Tx (the Tx draws the DOG and clock)</option>
+        </select>
+        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span></td></tr>
+      <tr id="r-set-hdmisound"><th>HDMI sound</th><td>
+        <select id="set-hdmiSound">
+          <option value="5.1" id="opt-51">Automatic - 5.1 when the device takes it, otherwise 2.0</option>
+          <option value="stereo">2.0 always - every clip as stereo, whatever the device takes</option>
+        </select>
+        <span class="muted">(changing it restarts the Deck: a few seconds off air)</span>
+        <div id="sinkinfo" class="muted" style="margin-top:4px"></div></td></tr>
+      <tr id="r-set-txsignal"><th>Tx address</th><td>
+        <input type="text" id="set-txSignal" size="22" placeholder="automatic">
+        <span class="muted">(leave it empty and the Deck finds the Lynx-Tx its HDMI cable goes into; or type the Tx's IP address)</span>
+        <div id="txfound" class="muted" style="margin-top:4px"></div></td></tr>
+      <tr id="r-set-srt" style="display:none"><th>SRT to the Tx</th><td>
+        <input type="text" id="set-srtUri" size="34" placeholder="srt://192.168.40.100:9101">
+        <span class="muted">(the Tx's address and its input's port; the clip on air carries on)</span></td></tr>
+      <tr id="r-set-srtaudio" style="display:none"><th>Sound to the Tx</th><td>
+        <select id="set-srtAudio">
+          <option value="auto">Follow the Tx (automatic)</option>
+          <option value="stereo">Stereo (AAC)</option>
+          <option value="5.1">5.1 surround (AC-3)</option>
+          <option value="copy">As stored (the stream changes format between AAC and AC-3 clips)</option>
+        </select>
+        <span class="muted">(one sound format on the stream: clips in it go untouched, others are converted once)</span></td></tr>
       <tr><th>Default clip</th><td>
         <select id="set-defaultClip"></select></td></tr>
       <tr><th>Default behaviour</th><td>
@@ -151,6 +191,9 @@ PAGE = r"""<!doctype html>
       <tr><th>Sound held back by</th><td>
         <input type="number" id="set-audioDelay" min="-5" max="5" step="0.05"> seconds
         <span class="muted">(lip-sync: this Pi's picture runs behind its sound)</span></td></tr>
+      <tr><th>Syslog server</th><td>
+        <input type="text" id="set-syslogServer" size="22" placeholder="off">
+        <span class="muted">(send the Deck's log to a syslog server, such as a Synology's Log Center: its address, or address:port if not 514; empty = off)</span></td></tr>
       <tr><th>Clock ahead by</th><td>
         <input type="number" id="set-clockOffset" min="-10" max="10" step="0.1"> seconds
         <span class="muted">(the delay to air; any still named ...clock.png shows the clock)</span></td></tr>
@@ -227,6 +270,13 @@ async function toggle(key) {
             {loop: state.loop, singleClip: state.singleClip});
   refresh();
 }
+async function setTrim(name, t) {
+  try {
+    await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', t);
+  } catch (e) { alert('Trim: ' + e.message); }
+  loadClips();
+}
+
 async function setBehaviour(name, behaviour) {
   await api('/media/' + encodeURIComponent(name) + '/behaviour', 'PUT', {behaviour});
   loadClips();
@@ -254,7 +304,7 @@ async function loadDog() {
   prev.style.display = 'block';
 }
 async function delDog() {
-  if (!confirm('Remove the DOG? Nothing will carry one until another is uploaded.')) return;
+  if (!(await askOnPage('Remove the DOG? Nothing will carry one until another is uploaded.'))) return;
   await api('/dog', 'DELETE');
   loadDog();
 }
@@ -296,7 +346,7 @@ async function checkUpdate() {
 }
 
 async function doUpdate() {
-  if (!confirm('Update and restart the deck? Playback stops briefly.')) return;
+  if (!(await askOnPage('Update and restart the deck? Playback stops briefly.'))) return;
   const info = document.getElementById('updinfo');
   info.textContent = 'Updating...';
   try {
@@ -324,8 +374,29 @@ async function loadStatus() {
       out += ` \u00b7 reported as <span class="${mismatch ? 'warn' : ''}">${o.configured}</span>`;
       if (mismatch) out += ' <span class="warn">- does not match the output</span>';
     }
+    if (o.srt) {
+      // The SRT output: the link, since when, and what is going out
+      const x = o.srt, ago = x.since ? Math.max(0, Math.round(Date.now() / 1000 - x.since)) : null;
+      const age = ago === null ? '' : ago < 120 ? ` ${ago} s` : ago < 7200
+        ? ` ${Math.round(ago / 60)} min` : ` ${Math.round(ago / 3600)} h`;
+      const link = x.connected ? `<span class="ok">up</span>${age ? ' for' + age : ''}`
+                               : `<span class="warn">down${age ? ' for' + age : ''}: redialling</span>`;
+      const air = {clip: 'the clip', black: 'black (nothing playing)', nothing: 'nothing (between clips)'}[x.onAir] || x.onAir;
+      const snd = x.sound || {};
+      const name = {stereo: 'AAC stereo', surround: 'AC-3 (2.0 / 5.1)', copy: 'as stored'}[snd.house] || snd.house;
+      const from = snd.setting === 'auto'
+        ? (snd.txReached ? ' \u00b7 follows the Tx' : ' \u00b7 <span class="warn">Tx not reached: stereo</span>')
+        : ' \u00b7 set here';
+      const badge = `<span class="pill ok" title="The sound the Deck sends">${name}</span>${from}` +
+        (snd.txLive ? ` <span class="muted">(Tx sending ${snd.txLive})</span>` : '');
+      document.getElementById('s-srt').innerHTML =
+        `${x.uri} \u00b7 link ${link} \u00b7 sending ${air}<br>Sound: ${badge}` +
+        ` <span class="muted">\u00b7 stills and black ${String(x.codec).toUpperCase()} ${x.size}</span>`;
+      document.getElementById('r-srt').style.display = '';
+      out = 'SRT (no HDMI picture)';
+    }
     document.getElementById('s-output').innerHTML =
-      o.connected ? out : `<span class="warn">${out}</span>`;
+      (o.connected || o.srt) ? out : `<span class="warn">${out}</span>`;
 
     document.getElementById('s-clip').textContent = o.clip
       ? `${o.clip.name} \u00b7 ${o.clip.kind} ${o.clip.codec} \u00b7 at end: ${o.clip.behaviour}`
@@ -357,7 +428,7 @@ async function loadStatus() {
 
 async function toggleWifi() {
   const on = document.getElementById('wifibtn').dataset.enable === '1';
-  if (!on && !confirm('Disable Wi-Fi? Only do this if the deck is on Ethernet.')) return;
+  if (!on && !(await askOnPage('Disable Wi-Fi? Only do this if the deck is on Ethernet.'))) return;
   try { await api('/system/wifi', 'POST', {enabled: on}); }
   catch (e) { alert(e.message); }
   loadStatus();
@@ -376,13 +447,70 @@ async function loadSettings() {
   document.getElementById('set-audioDelay').value = s.audioDelay;
   document.getElementById('set-clockOffset').value = s.clockOffset;
   document.getElementById('set-clockSecond').value = s.clockSecond;
+  document.getElementById('set-output').value = s.output === 'srt' ? 'srt' : 'hdmi';
+  document.getElementById('set-output').dataset.was = s.output;
+  document.getElementById('set-hdmiSound').value = s.hdmiSound === '5.1' ? '5.1' : 'stereo';
+  document.getElementById('set-hdmiSound').dataset.was = s.hdmiSound;
+  document.getElementById('set-txSignal').value = s.txSignal || '';
+  document.getElementById('set-syslogServer').value = s.syslogServer || '';
+  document.getElementById('set-srtUri').value = s.srtUri || '';
+  const au = String(s.srtAudio || 'auto').toLowerCase();
+  document.getElementById('set-srtAudio').value =
+    ['5.1', 'surround', 'ac3', 'ac-3'].includes(au) ? '5.1'
+      : (['copy', 'stereo', 'auto'].includes(au) ? au : 'auto');
+  showSrtRows();
+}
+
+function showSrtRows() {
+  // the SRT rows go with SRT output; the address is kept while on HDMI
+  const srt = document.getElementById('set-output').value === 'srt';
+  document.getElementById('r-set-srt').style.display = srt ? '' : 'none';
+  document.getElementById('r-set-srtaudio').style.display = srt ? '' : 'none';
+  document.getElementById('r-set-hdmisound').style.display = srt ? 'none' : '';
+  document.getElementById('r-set-txsignal').style.display = srt ? 'none' : '';
+}
+
+// A question on the page itself, not a browser pop-up: a browser can block
+// pop-ups after a few from one page, and a blocked one counted as No, so a
+// change to Automatic was quietly not saved (G8YTZ, 18 Dec 2026). Every
+// question on this page asks this way.
+function askOnPage(q) {
+  return new Promise(resolve => {
+    const box = document.getElementById('askbox');
+    document.getElementById('askbox-q').textContent = q;
+    box.style.display = '';
+    const done = v => { box.style.display = 'none'; resolve(v); };
+    document.getElementById('askbox-yes').onclick = () => done(true);
+    document.getElementById('askbox-no').onclick = () => done(false);
+  });
 }
 
 async function saveSettings() {
   const msg = document.getElementById('setmsg');
   msg.textContent = 'Saving...';
+  const output = document.getElementById('set-output').value;
+  const was = document.getElementById('set-output').dataset.was;
+  if (output !== was && !(await askOnPage(`Switch the Deck to ${output.toUpperCase()} output? ` +
+      'It restarts, so the picture goes for a few seconds.'))) {
+    msg.textContent = ''; return;
+  }
+  // HDMI sound restarts the Deck: ask, and if the answer is no, save the
+  // rest and keep HDMI sound as it was (a no here used to drop the whole
+  // save without a word, the sound delay with it: 17 Dec 2026).
+  const hs = document.getElementById('set-hdmiSound');
+  let keptHdmi = false;
+  if (output === was && hs.dataset.was && hs.value !== hs.dataset.was && !(await askOnPage(
+      `HDMI sound to ${hs.value === '5.1' ? 'Automatic (5.1 when the device takes it)' : '2.0 always'}? ` +
+      'The Deck restarts, so the picture goes for a few seconds.'))) {
+    hs.value = hs.dataset.was === '5.1' ? '5.1' : 'stereo';
+    keptHdmi = true;
+  }
   try {
-    await api('/settings', 'PUT', {
+    const r = await api('/settings', 'PUT', {
+      output,
+      hdmiSound: document.getElementById('set-hdmiSound').value,
+      txSignal: document.getElementById('set-txSignal').value.trim(),
+      syslogServer: document.getElementById('set-syslogServer').value.trim(),
       defaultClip: document.getElementById('set-defaultClip').value,
       defaultBehaviour: document.getElementById('set-defaultBehaviour').value,
       stillDuration: Number(document.getElementById('set-stillDuration').value),
@@ -390,9 +518,18 @@ async function saveSettings() {
       audioDelay: Number(document.getElementById('set-audioDelay').value),
       clockOffset: Number(document.getElementById('set-clockOffset').value),
       clockSecond: document.getElementById('set-clockSecond').value,
+      ...(document.getElementById('set-srtUri').value.trim()
+          ? {srtUri: document.getElementById('set-srtUri').value.trim(),
+             srtAudio: document.getElementById('set-srtAudio').value} : {}),
     });
-    msg.textContent = 'Saved.';
-    setTimeout(() => msg.textContent = '', 3000);
+    if (r && r.restarting) {
+      msg.textContent = 'Saved. Restarting...';
+      setTimeout(() => location.reload(), 8000);
+      return;
+    }
+    msg.textContent = keptHdmi ? 'Saved (HDMI sound left as it was).' : 'Saved.';
+    hs.dataset.was = r && r.hdmiSound ? r.hdmiSound : hs.dataset.was;
+    setTimeout(() => msg.textContent = '', 4000);
   } catch (e) { msg.textContent = 'Failed: ' + e.message; }
 }
 
@@ -406,7 +543,7 @@ async function loadClock() {
   const hours = c.hours.length === 12 ? 'all twelve hours'
     : c.hours.length ? 'hours ' + c.hours.join(', ') : 'none yet';
   document.getElementById('ckstatus').innerHTML =
-    `Announcements: ${hours}. Music: ${c.music ? c.music +
+    `Announcements: ${hours}. Music: ${c.music ? c.music + (c.surround ? ' (5.1)' : '') +
       ' <a class="link" onclick="delClockSound(\'music\')">remove</a>' : 'none'}.` +
     ` Sounds in use: ${c.using}${c.built ? ' (built ' + c.built + ')' : ''}.`;
 }
@@ -428,7 +565,7 @@ async function makeFace() {
 }
 
 async function delClockSound(slot) {
-  if (!confirm('Remove the ' + slot + '?')) return;
+  if (!(await askOnPage('Remove the ' + slot + '?'))) return;
   await api('/clock/sound/' + slot, 'DELETE');
   loadClock();
 }
@@ -456,17 +593,62 @@ async function uploadClockSounds(files) {
 }
 
 async function reboot() {
-  if (confirm('Reboot the deck now?')) await api('/system/reboot', 'POST');
+  if (await askOnPage('Reboot the deck now?')) await api('/system/reboot', 'POST');
 }
 
 async function shutdown() {
-  if (!confirm('Shut the deck down? It will need the power cycling to start again.')) return;
+  if (!(await askOnPage('Shut the deck down? It will need the power cycling to start again.'))) return;
   await api('/system/shutdown', 'POST');
   document.getElementById('updinfo').textContent =
     'Shutting down. Wait for the activity light to stop before removing power.';
 }
 
+let badgeClip = null;
+async function loadBadges() {
+  try {
+    const o = await api('/system/output');
+    const b = o.badges || {};
+    const t = o.tx || {}, clean = v => String(v || '').replace(/[^A-Za-z0-9.:\/ ()'-]/g, '');
+    const host = clean((t.url || '').replace(/^https?:\/\//, '').replace(/:8090$/, ''));
+    // What the box on the HDMI cable takes: 5.1 greyed out if stereo only
+    if (o.sink) {
+      const k = o.sink, nm = clean(k.name) || 'the device on the HDMI cable';
+      const stereoOnly = k.valid && k.max_ch < 6;
+      const opt = document.getElementById('opt-51'), sel = document.getElementById('set-hdmiSound');
+      opt.textContent = 'Automatic - 5.1 when the device takes it, otherwise 2.0';
+      document.getElementById('sinkinfo').innerHTML =
+        !k.valid ? 'Nothing on the HDMI cable has said what sound it takes.'
+        : stereoOnly ? (sel.dataset.was === '5.1'
+            ? `Sending 2.0: ${nm} takes stereo only (5.1 by itself when a device that takes it is plugged in)`
+            : `${nm} takes stereo only.`)
+        : `<span style="color:#4caf50">&#10003; ${nm} takes up to ${k.max_ch} channels${o.hdmi51 ? ': sending 5.1' : ''}</span>`;
+    }
+    document.getElementById('txfound').innerHTML =
+      !t.active ? (document.getElementById('set-hdmiSound').dataset.was === 'stereo'
+          ? 'Off: HDMI sound is set to 2.0 always, so there is nothing to tell the Tx. Choose Automatic to find it.'
+          : 'Off: the Deck is sending stereo, as the device on the cable takes stereo only.')
+      : t.how === 'found' ? `<span style="color:#4caf50">&#10003; Found <b>${clean(t.name)}</b> on the HDMI cable, at ${host}</span>`
+      : t.how === 'typed' ? (t.state === 'unreachable' ? `<span style="color:#e57373">&#10007; No answer from ${host}</span>`
+                            : `<span style="color:#4caf50">&#10003; Telling the Tx at ${host}</span>`)
+      : t.how === 'notfound' ? `<span style="color:#e57373">&#10007; ${clean(t.why)}</span>`
+      : (t.why ? clean(t.why) : 'Looking for the Tx...');
+    document.getElementById('badges').innerHTML =
+      (b.video ? `<span class="badge vid" title="The picture going out">${b.video}</span>` : '') +
+      (b.sound ? `<span class="badge snd" title="The clip's own sound (in)">IN ${b.sound}</span>` : '') +
+      (b.out ? `<span class="badge out" title="The sound going down the HDMI cable (out)">OUT ${b.out}</span>` : '') +
+      (b.tx ? ((b.tx === 'unreachable' || b.tx === 'notfound')
+        ? `<span class="badge txbad" title="${b.tx === 'notfound'
+            ? 'The Tx on the HDMI cable did not answer on the network: is it on the same network, with avahi installed? Or type its address in Settings'
+            : 'The Deck cannot reach the Tx: the Tx is not being told this clip\'s sound'}">${b.txname ? b.txname.replace(/[^A-Za-z0-9\/ -]/g,'') : 'TX'} NOT TOLD</span>`
+        : `<span class="badge tx" title="What the Deck last told the Tx this clip is (${b.txhow === 'found' ? 'Tx found on the HDMI cable' : 'Tx address typed in Settings'})">TOLD ${b.txname ? b.txname.replace(/[^A-Za-z0-9\/ -]/g,'') : 'TX'} ${b.tx}${b.txhow === 'found' ? ' (found)' : ''}</span>`) : '');
+  } catch (e) {}
+}
+
+// the Tx line and badges change without a clip change (a find, a lost Tx)
+setInterval(loadBadges, 3000);
+
 function paint(t) {
+  if (t.clipIndex !== badgeClip) { badgeClip = t.clipIndex; loadBadges(); }
   document.getElementById('tc').textContent = t.timecode || '00:00:00:00';
   document.getElementById('status').textContent = t.status || '-';
   document.getElementById('clip').textContent = t.clipIndex ?? '-';
@@ -507,12 +689,20 @@ async function loadClips() {
                 title="Untick for clips that carry their own ident, such as test cards"
                 onchange="setDog('${c.name}', this.checked)">
        </td>
+       <td onclick="event.stopPropagation()" style="white-space:nowrap">${c.kind === 'video'
+         ? `<input type="number" min="0" step="0.04" value="${c.trimIn || 0}" style="width:5.5em"
+                   title="In: seconds into the file (starts at the keyframe at or before it)"
+                   onchange="setTrim('${c.name}', {in: Number(this.value)})">
+            <input type="number" min="0" step="0.04" value="${c.trimOut || 0}" style="width:5.5em"
+                   title="Out: seconds into the file; 0 = its own end"
+                   onchange="setTrim('${c.name}', {out: Number(this.value)})">`
+         : ''}</td>
        <td class="del" onclick="event.stopPropagation(); del('${c.name}')">&times;</td>
      </tr>`).join('');
 }
 
 async function del(name) {
-  if (!confirm('Delete ' + name + '?')) return;
+  if (!(await askOnPage('Delete ' + name + '?'))) return;
   await api('/media/' + encodeURIComponent(name), 'DELETE');
   loadClips();
 }
@@ -581,8 +771,13 @@ document.addEventListener('DOMContentLoaded', () => {
   loadDog();
   setInterval(refresh, 1000);
   setInterval(loadStatus, 5000);
+  setInterval(loadBadges, 5000);
 })();
 </script>
+<div id="askbox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000">
+  <div style="max-width:460px;margin:20vh auto;background:#222;border:1px solid #555;border-radius:8px;padding:18px">
+    <div id="askbox-q" style="margin-bottom:14px"></div>
+    <button id="askbox-yes">Yes</button> <button id="askbox-no">No</button></div></div>
 </body>
 </html>
 """

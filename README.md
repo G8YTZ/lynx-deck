@@ -42,6 +42,7 @@ needs, but 4K is beyond it.
 - [Station Clock Guide](docs/Station_Clock_Guide.md): The station clock, your own face and the top-of-the-hour sound
 - [Schedule Guide](docs/Schedule_Guide.md): The schedule, the programme guide and moving over from Companion
 - [Monitoring Guide](docs/Monitoring_Guide.md): SNMP for Home Assistant and the like
+- [Beta notes](docs/BETA.md): What's new in the beta branch, and how to move to it
 
 ## Quick start
     sudo apt install -y git mpv ffmpeg python3-yaml python3-fastapi \
@@ -193,6 +194,12 @@ volume - are edited there too. They are saved to `config/state.json` and
 applied over the config at startup, so the config file stays as install-time
 defaults and is never rewritten.
 
+The output, HDMI or SRT to a Lynx-Tx, is chosen there as well (Settings,
+Output). Changing it restarts the Deck, as the player is picked at start-up,
+so the picture goes for a few seconds. SRT needs the Tx's address first; the
+address is kept while the Deck is on HDMI. Once saved from the web page, this
+choice wins over `output:` in the config file.
+
 Still duration only applies to clips set to `auto`; `loop` and `hold` hold a
 still indefinitely.
 
@@ -322,7 +329,8 @@ and kept in `/srv/lynxdeck/clock`, outside the code, so updates never touch it:
   (`20_GB3OO_Clock.png`, say). Give it a number after your other clips.
 - **Announcements and music:** drop the twelve announcements (names ending 1
   to 12) and the music (a name containing "music") on the panel. The Deck builds
-  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`).
+  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`). Music in
+  5.1 is played in 5.1 by a Deck sending 5.1 (pips and announcement in the centre).
 
 A Deck with none of that uses the generic files in `clock/`: `Generic_Clock.png`
 and the pips alone, with no music or announcement. The face and sound builders

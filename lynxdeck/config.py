@@ -37,8 +37,34 @@ class Config:
     blank_source: str = "av://lavfi:color=c=black:s=1920x1080:r=25"
     poll_interval: float = 0.5      # how often to read the player's position
     # HDMI0 on the Pi 4. The 3.5mm jack is the ALSA default, so this must be set.
-    audio_device: str = "alsa/sysdefault:CARD=vc4hdmi0"
+    # The hdmi: device, not sysdefault: sysdefault (plug + softvol) did not
+    # always pass on HDMI's channel map, and then mpv guessed ALSA's generic
+    # 5.1 order, which is not HDMI's: 5.1 went round the room the wrong way
+    # (17 Dec 2026). hdmi: always gives fl-fr-lfe-fc-bl-br. The volume is
+    # mpv's own, so nothing is lost.
+    audio_device: str = "alsa/hdmi:CARD=vc4hdmi0,DEV=0"
     volume: int = 100
+    # HDMI sound: "stereo" (mpv's safe choice: every clip as two channels, as
+    # always), "5.1" (always six channels, 48 kHz, never stopping: a 5.1
+    # clip fills all six, a stereo one front left and right with the rest
+    # at exact silence, and silence between clips and on stills), or
+    # "clip" (each clip at its own channel count). For a Lynx-Tx use "5.1":
+    # each change of format or stop made its HDMI receiver re-frame its
+    # output, and the channels could come back shuffled (centre from the
+    # sub, 17 Dec 2026); one unbroken format gives it nothing to re-frame.
+    # "5.1" is shown as Automatic and is the default (18 Dec 2026): it is
+    # only used when the box on the cable takes six channels (sink.py), so
+    # an ATEM or a stereo Tx gets stereo, and it follows the box when that
+    # changes. A setting already saved (state.json) is kept.
+    hdmi_channels: str = "5.1"
+    # Lynx signalling: in 5.1 the HDMI sound stays a constant six channels,
+    # so the Deck tells the Tx each clip's own sound (5.1 or stereo) over the
+    # network: just the Tx's address, such as 192.168.40.100 (the Deck adds
+    # http:// and the switcher's port, 8090; "" = do not tell). 17 Dec 2026.
+    tx_signal: str = ""
+    # A syslog server for the Deck's log: "192.168.40.10" or "host:port"
+    # ("" = off, the default). 18 Dec 2026.
+    syslog_server: str = ""
     audio_delay: float = 0.0             # seconds to hold the sound back (the Pi's
                                          # picture path runs behind its audio)
     # watchdog
@@ -51,9 +77,25 @@ class Config:
     max_restarts: int = 3           # then fall back to the default slide
     report_health: bool = True      # add a "player" field to transport info
 
+    # output: hdmi (mpv on the Pi's HDMI, the DOG and clock drawn here) or
+    # srt (srt_player.py: a clean picture to a Lynx-Tx SRT input, with the
+    # DOG and clock sent as cues for the Tx to draw)
+    output: str = "hdmi"
+    srt_uri: str = ""                    # the Tx's input, such as srt://lynx-tx.local:9101
+    srt_latency: int = 500               # ms
+    srt_passphrase: str = ""
+    srt_bitrate_k: int = 6000            # H.264, kb/s
+    srt_size: str = "3840x2160"          # stills and the black, as the clips
+    srt_codec: str = "hevc"              # stills and the black: hevc or h264, as the clips
+    srt_audio: str = "auto"              # house sound: auto (follow the Tx), stereo, 5.1, copy
+    srt_tx_api: str = ""                 # the Tx's web interface; default http://<srt host>:8080
+    srt_fps: int = 25
+    srt_maxbw_mbps: int = 100            # SRT send ceiling; stops keyframes being paced out
+
     hyperdeck_port: int = 9993
     http_port: int = 8080
     max_upload_mb: int = 8192      # refuse anything larger
+    upload_rate_mb: float = 3      # MB/s ceiling while a video is on air (none for a still or stopped); 0: never
     state_file: str = "config/state.json"
     repo_dir: str = ""             # blank = the directory this package lives in
     api_token: str = ""            # blank = no auth (keep it on a trusted VLAN)

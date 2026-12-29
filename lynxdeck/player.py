@@ -13,17 +13,21 @@ mpv reports the output as drm_prime[rpi4_10] - the decoder's own frames going
 straight to an overlay plane. Roughly 20% CPU on a Pi 4 at 1080p HEVC; the
 copy variants cost nearly 200%.
 
-Frame counters (health reporting): frame-drop-count, decoder-frame-drop-count
-and vo-delayed-frame-count. None should climb while a clip plays.
+A note on frame counters: on this path mpv's frame-drop-count rises steadily
+even on a still image, because the video never passes through mpv's renderer
+and it cannot verify presentations. The meaningful counters are
+decoder-frame-drop-count and vo-delayed-frame-count, both of which stay at
+zero when all is well. Health reporting uses those.
 """
 import asyncio
+import re
 import json
 import logging
-import re
 import time
-from pathlib import Path
 
 from . import sink
+from . import splash
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -53,35 +57,41 @@ class Mpv:
         self.file_loaded = asyncio.Event()
         self.eof = False
         self.dog_file = None        # the raw DOG on screen now, or None
+        self.sink = {"valid": False, "name": "", "max_ch": 0}   # the HDMI sink, at start
+        self.hdmi51 = False         # sending 5.1 (set, and the sink takes it)
+        self.mode_fallback = False  # drm_mode not offered by the screen: another in use
 
     # ----- process lifecycle ----------------------------------------------
 
     def _drm_mode(self):
-        """The HDMI mode to ask for: drm_mode if the screen on the cable
-        offers it, else the same size at 50 or 25, else "" for the screen's
-        own choice, as before. Without this mpv took the screen's preferred
-        mode whatever drm_mode said: 60 into GB3OO's ATEM, so 25p clips went
-        out twice, twice, three times, and jerked (G8YTZ, 29 Dec 2026)."""
-        m = re.fullmatch(r"(\d+)x(\d+)@([\d.]+)", str(self.cfg.drm_mode or ""))
-        try:
-            modes = sink.cable_modes()
-        except Exception as e:
-            log.warning("HDMI mode: the screen's list cannot be read (%s): its own choice", e)
-            return ""
-        if not m or not modes:
-            return ""
-        w, h = int(m.group(1)), int(m.group(2))
-        for fps in dict.fromkeys((round(float(m.group(3))), 50, 25)):
-            if (w, h, fps) in modes:
-                mode = f"{w}x{h}@{fps}"
-                if mode != self.cfg.drm_mode:
-                    log.warning("HDMI mode: %s is not offered by the screen: %s instead",
-                                self.cfg.drm_mode, mode)
-                return mode
-        log.warning("HDMI mode: %s is not offered by the screen: its own choice", self.cfg.drm_mode)
-        return ""
+        """drm_mode, if the screen on the cable offers it. If not (the ROCK's
+        own default EDID, 'RK-UHD', has no 1080p25), the same size at 50,
+        else the screen's own choice, rather than a player that cannot load
+        a picture: that crash-looped the Deck (G8YTZ, 18 Dec 2026). Changed
+        back by the engine once the wanted mode is offered."""
+        want = self.cfg.drm_mode
+        self.mode_fallback = False
+        m = re.fullmatch(r"(\d+)x(\d+)@([\d.]+)", want or "")
+        if not m:
+            return want
+        w, h, r = int(m.group(1)), int(m.group(2)), round(float(m.group(3)))
+        modes = sink.cable_modes()
+        if not modes or (w, h, r) in modes:
+            return want
+        self.mode_fallback = True
+        alt = f"{w}x{h}@50" if (w, h, 50) in modes else ""
+        log.warning("HDMI mode: %s is not offered by the screen on the cable: %s for now",
+                    want, alt or "the screen's own choice")
+        return alt
 
     def build_args(self):
+        # 5.1 only if the sink on the cable takes it (an ATEM, or a Lynx-Tx
+        # in stereo mode, does not: asked for six channels, the Pi hung).
+        self.sink = sink.hdmi_sink()
+        self.hdmi51 = self.cfg.hdmi_channels == "5.1" and sink.takes_51(self.sink)
+        if self.cfg.hdmi_channels == "5.1" and not self.hdmi51:
+            log.warning("HDMI sound: 5.1 set, but %s takes stereo only: sending stereo",
+                        self.sink["name"] or "the sink")
         return [
             "mpv", "--idle=yes", "--keep-open=always",
             f"--input-ipc-server={self.cfg.mpv_socket}",
@@ -90,6 +100,10 @@ class Mpv:
             f"--drm-draw-plane={self.cfg.drm_draw_plane}",
             f"--drm-drmprime-video-plane={self.cfg.drm_video_plane}",
             f"--drm-connector={self.cfg.drm_connector}",
+            # The HDMI mode itself: without it mpv takes the screen's
+            # preferred mode, and a Lynx-Tx's EDID prefers 1080p60, which its
+            # 25 frame input rejects as unstable (17 Dec 2026); the kernel's
+            # video= setting only sets the console.
             *([f"--drm-mode={mode}"] if (mode := self._drm_mode()) else []),
             # mpv's simplest drawing: the video is on a plane of its own, so
             # its renderer has only the DOG and clock to draw. With its full
@@ -102,6 +116,16 @@ class Mpv:
             "--input-terminal=no", "--really-quiet",
             "--image-display-duration=inf",     # stills hold until told otherwise
             f"--audio-device={self.cfg.audio_device}",
+            # "clip": each clip's own channels (5.1 as six), as far as the
+            # screen's EDID allows; otherwise mpv's safe stereo.
+            *(["--audio-channels=auto"] if self.cfg.hdmi_channels == "clip" else []),
+            # "5.1": one constant HDMI sound format, never stopped (see config).
+            # 16-bit: 24-bit 5.1 into a Lynx-Tx came back with a channel
+            # missing after the receiver reset its audio; 16-bit held, and
+            # the AC-3 it becomes carries no more (17 Dec 2026).
+            *(["--audio-channels=fl-fr-lfe-fc-bl-br", "--audio-samplerate=48000", "--audio-format=s16",
+               "--audio-stream-silence=yes", "--gapless-audio=yes"]
+              if self.hdmi51 else []),
             f"--volume={self.cfg.volume}",
             f"--audio-delay={self.cfg.audio_delay}",   # the Pi's picture runs behind
             "--audio-fallback-to-null=yes",     # silence must never stop the picture
@@ -115,6 +139,8 @@ class Mpv:
         if sock.exists():
             sock.unlink()
         await self._sweep_strays()
+        await asyncio.to_thread(splash.show)   # the boot screen, not kernel text
+        await self._wait_for_sink()
         log.info("Starting mpv (%s, hwdec=%s)", self.cfg.drm_connector, self.cfg.hwdec)
         self.proc = await asyncio.create_subprocess_exec(
             *self.build_args(), stdin=asyncio.subprocess.DEVNULL)
@@ -140,6 +166,34 @@ class Mpv:
         self.paused, self.current, self.is_still, self.eof = True, None, False, False
         self.dog_file = None         # a new mpv starts with no overlays
         log.info("Player ready (mpv -> %s)", self.cfg.audio_device)
+
+    SINK_WAIT_S = 20
+
+    async def _wait_for_sink(self):
+        """Start the player only once the box on the HDMI cable has said what
+        it takes (a valid ELD). Started before that (at boot, or while a
+        Lynx-Tx rewrote its EDID), the Pi's HDMI sound would not open, the
+        player fell back to no sound device and played on in silence, and
+        the 5.1-or-stereo choice was made blind (18 Dec 2026). The picture
+        never waits long: after 20 s it starts anyway, and the sound-device
+        watchdog re-opens the sound when the sink comes."""
+        t0 = time.monotonic()
+        said = False
+        while True:
+            info = await asyncio.to_thread(sink.hdmi_sink)
+            if info["valid"]:
+                if said:
+                    log.info("HDMI sink ready after %.1f s: %s, up to %d channels",
+                             time.monotonic() - t0, info["name"] or "unnamed", info["max_ch"])
+                return
+            if time.monotonic() - t0 >= self.SINK_WAIT_S:
+                log.warning("HDMI sink still not saying what it takes after %d s: "
+                            "starting the player anyway", self.SINK_WAIT_S)
+                return
+            if not said:
+                log.info("Waiting for the HDMI sink (the box on the cable) before starting the player")
+                said = True
+            await asyncio.sleep(0.5)
 
     async def _sweep_strays(self):
         """Kill any mpv we did not start - a stray holds the DRM planes."""
@@ -256,12 +310,14 @@ class Mpv:
             await self.command("script-message", "lynxclock", str(self.cfg.clock_offset),
                                "yes" if self.cfg.clock_second == "tick" else "no",
                                str(Path(self.cfg.clock_dir) / "junction") + "/",
-                               str(self.cfg.audio_delay))
+                               str(self.cfg.audio_delay), "yes" if self.hdmi51 else "no")
         except PlayerError as exc:
             log.warning("Could not set the clock: %s", exc)
 
-    async def load(self, path, still=False, repeat=False, play=False, timeout=None):
-        """Swap to this clip. The planes are never released, so no HDMI reset."""
+    async def load(self, path, still=False, repeat=False, play=False, timeout=None,
+                   trim=None):
+        """Swap to this clip. The planes are never released, so no HDMI reset.
+        trim: (in, out) seconds; positions are then reported from the in."""
         timeout = timeout if timeout is not None else self.cfg.load_timeout
         if self.proc is None or self.proc.returncode is not None:
             await self.start()
@@ -272,6 +328,10 @@ class Mpv:
             await self.command("script-message", "lynxclock-black")
         await self.set("pause", True)
         await self.set("loop-file", "inf" if repeat else "no")
+        t_in, t_out = trim if (trim and not still) else (0.0, 0.0)
+        self.trim_in = t_in
+        await self.set("start", f"{t_in:.3f}" if t_in else "none")
+        await self.set("end", f"{t_out:.3f}" if t_out else "none")
         await self.command("loadfile", str(path), "replace")
         try:
             await asyncio.wait_for(self.file_loaded.wait(), timeout)
@@ -318,11 +378,12 @@ class Mpv:
         self.paused = True
 
     async def seek(self, seconds):
-        await self.command("seek", float(seconds), "absolute")
+        await self.command("seek", float(seconds) + getattr(self, "trim_in", 0.0), "absolute")
 
     async def get_time(self):
         pos = await self.get("time-pos")
-        return float(pos) if isinstance(pos, (int, float)) else 0.0
+        pos = float(pos) if isinstance(pos, (int, float)) else 0.0
+        return max(0.0, pos - getattr(self, "trim_in", 0.0))
 
     async def at_end(self):
         if self.is_still:
