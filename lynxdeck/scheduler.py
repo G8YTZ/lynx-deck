@@ -117,6 +117,10 @@ def occurrences(entry, start, end):
     return out
 
 
+def is_clock(name):
+    return Path(name).stem.lower().endswith("clock")
+
+
 class Scheduler:
     def __init__(self, cfg, engine, path=None):
         self.cfg = cfg
@@ -214,10 +218,12 @@ class Scheduler:
             for e in self.entries:
                 if e["enabled"] and e["clip"]:
                     due += [(t, e) for t in occurrences(e, self._last, now)]
-                    soon += occurrences(e, now, ahead)
+                    soon += [(t, e) for t in occurrences(e, now, ahead)]
             self._last = now
             if soon:
-                await self._fade_clock(min(soon), now)
+                t = min(s[0] for s in soon)
+                await self._fade_clock(t, now)
+                await self._fade_programme(t, next(e for s, e in soon if s == t), now)
             if due:
                 t, e = max(due, key=lambda d: d[0])   # two at once: the later wins
                 await self.fire(e, t)
@@ -235,6 +241,24 @@ class Scheduler:
             await self.engine.player.command("script-message", "lynxclock-fadeout", f"{left:.2f}")
         except Exception as exc:
             log.warning("Schedule: could not fade the clock: %s", exc)
+
+    async def _fade_programme(self, cut, entry, now):
+        """Going to the clock: fade the programme, picture and sound, as the
+        clock itself is faded, not chopped to black (G8YTZ, 27 Dec 2026)."""
+        try:                              # a fade must never stop the schedule
+            if self._faded_for == cut or getattr(self.cfg, "output", "hdmi") == "srt" \
+                    or not is_clock(entry["clip"]) or self.clip_id(entry["clip"]) is None:
+                return
+            clip = self.engine.library.get(self.engine.clip_id)
+            if clip is None or is_clock(clip.path.name):
+                return
+            self._faded_for = cut
+            left = max(0.1, (cut - now).total_seconds())
+            # the DOG sits above the fade, so it goes first
+            await self.engine.player.hide_dog()
+            await self.engine.player.command("script-message", "lynxclock-fadeprogramme", f"{left:.2f}")
+        except Exception as exc:
+            log.warning("Schedule: could not fade the programme: %s", exc)
 
     async def fire(self, entry, at, resume=0.0):
         cid = self.clip_id(entry["clip"])

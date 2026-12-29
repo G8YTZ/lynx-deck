@@ -229,7 +229,7 @@ PAGE = r"""<!doctype html>
     </div>
     <div class="muted" id="ckstatus" style="margin-top:8px"></div>
     <div class="muted">Pips from :55, the long pip on the hour, the announcement after it;
-      music from 59:30 (20 s). The clock must be playing, not just cued.</div>
+      music from 59:33 (20 s). The clock must be playing, not just cued.</div>
   </div>
 
   <div class="panel">
@@ -543,7 +543,7 @@ async function loadClock() {
   const hours = c.hours.length === 12 ? 'all twelve hours'
     : c.hours.length ? 'hours ' + c.hours.join(', ') : 'none yet';
   document.getElementById('ckstatus').innerHTML =
-    `Announcements: ${hours}. Music: ${c.music ? c.music +
+    `Announcements: ${hours}. Music: ${c.music ? c.music + (c.surround ? ' (5.1)' : '') +
       ' <a class="link" onclick="delClockSound(\'music\')">remove</a>' : 'none'}.` +
     ` Sounds in use: ${c.using}${c.built ? ' (built ' + c.built + ')' : ''}.`;
 }

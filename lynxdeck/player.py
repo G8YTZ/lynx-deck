@@ -310,7 +310,7 @@ class Mpv:
             await self.command("script-message", "lynxclock", str(self.cfg.clock_offset),
                                "yes" if self.cfg.clock_second == "tick" else "no",
                                str(Path(self.cfg.clock_dir) / "junction") + "/",
-                               str(self.cfg.audio_delay))
+                               str(self.cfg.audio_delay), "yes" if self.hdmi51 else "no")
         except PlayerError as exc:
             log.warning("Could not set the clock: %s", exc)
 

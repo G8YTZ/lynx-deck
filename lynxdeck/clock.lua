@@ -8,6 +8,8 @@
 --
 -- Settings come from Lynx Deck with:  script-message lynxclock <offset s> <tick yes|no> <sounds dir>
 --   offset: show the time this far ahead (the coding and transmission delay)
+--   and then: the sound delay, and yes|no for sending 5.1 (surround_HH.flac is
+--   then played where there is one: 5.1 music, pips and voice in the centre)
 --   tick:   second hand steps once a second instead of sweeping
 -- For testing:  --script-opts=lynxclock-fixed=10:09:32  freezes the time;
 --                --script-opts=lynxclock-start=10:59:20  runs it from there.
@@ -165,6 +167,7 @@ local PERIOD = 3600
 local testing = false
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("[^/]*$", "")
 local generic_dir = here .. "../clock/junction/"   -- pips only, for any Deck
+local surround = false                             -- this Deck is sending 5.1 (Lynx Deck tells us)
 local own_dir = nil                                -- this Deck's own (Lynx Deck tells us)
 local bed_track, junction_track, fired_for, warned_for, check_at = nil, nil, nil, nil, nil
 
@@ -210,6 +213,11 @@ local function junction(h, m, s)
     -- this Deck's own first, then the generic ones; lossless .flac, or the
     -- .m4a that 1.6 and 1.7 built until the sounds are rebuilt
     local file = nil
+    if surround and own_dir then                 -- 5.1, where the music came in 5.1
+        local path = string.format("%ssurround_%02d.flac", own_dir, hour)
+        local f = io.open(path, "rb")
+        if f then f:close(); file = path end
+    end
     for _, dir in ipairs({ own_dir or "", generic_dir }) do
         for _, ext in ipairs({ "flac", "m4a" }) do
             local path = string.format("%sjunction_%02d.%s", dir, hour, ext)
@@ -238,7 +246,29 @@ end
 -- second ahead); the black stays until the next clip's picture replaces it.
 local fade_out = nil      -- {start, seconds}
 
+-- The same for a programme about to give way to the clock: its picture to
+-- black and its sound down with it. The sound comes back up once the next
+-- file is loaded, and after a few seconds whatever happens: a cut that never
+-- came must not leave the Deck dark or silent.
+local prog_fade = nil     -- {start, seconds}
+local prog_volume = nil   -- the volume to put back
+local prog_guard = nil
+
+local function volume_back()
+    if prog_guard then prog_guard:kill(); prog_guard = nil end
+    if prog_volume then mp.set_property_number("volume", prog_volume); prog_volume = nil end
+end
+
 local function draw()
+    if prog_fade then
+        local k = math.min(1, (mp.get_time() - prog_fade[1]) / prog_fade[2])
+        if prog_volume then                      -- mpv's volume is a cube law: an even fade
+            mp.set_property_number("volume", prog_volume * (1 - k) ^ (1 / 3))
+        end
+        overlay.data = black(math.floor(255 * (1 - k)))
+        overlay:update()
+        return
+    end
     local _, h, m, s = wall()
     if h and fading ~= "black" then junction(h, m, s) end
     if fading == "black" or not h then
@@ -288,6 +318,14 @@ end
 local showing = false
 
 mp.register_event("file-loaded", function()
+    if prog_volume or prog_fade then
+        volume_back()
+        if prog_fade then                        -- some other clip came instead
+            prog_fade = nil
+            timer:kill()
+            overlay:remove()
+        end
+    end
     if is_face(mp.get_property("filename")) then
         if not base_wall then calibrate() end
         showing, fading = true, "black"
@@ -321,8 +359,29 @@ end)
 -- the screen before this script paints over it, and the clock flashes up at
 -- full brightness and then fades in from black (Justin, 25 Nov 2026).
 mp.register_script_message("lynxclock-black", function()
+    prog_fade = nil
     fade_out = nil
     fading = "black"
+    timer:resume()
+    draw()
+end)
+
+mp.register_script_message("lynxclock-fadeprogramme", function(secs)
+    if showing or prog_fade then return end
+    secs = math.max(0.1, tonumber(secs) or 1)
+    volume_back()
+    prog_volume = mp.get_property_number("volume")
+    prog_fade = { mp.get_time(), secs }
+    prog_guard = mp.add_timeout(secs + 4, function()
+        prog_guard = nil
+        volume_back()
+        if prog_fade then
+            prog_fade = nil
+            timer:kill()
+            overlay:remove()
+            mp.msg.warn("programme faded, but no cut followed: picture and sound back")
+        end
+    end)
     timer:resume()
     draw()
 end)
@@ -355,7 +414,8 @@ mp.register_script_message("lynxclock-recalibrate", function()
     mp.msg.info("clock step reported: recalibrating")
 end)
 
-mp.register_script_message("lynxclock", function(off, tk, dir, delay)
+mp.register_script_message("lynxclock", function(off, tk, dir, delay, six)
+    surround = six == "yes"
     sound_delay = tonumber(delay) or 0
     offset = tonumber(off) or 0
     tick = tk == "yes"

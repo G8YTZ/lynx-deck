@@ -316,7 +316,7 @@ effect at once. The clock fades up from black over half a second when it is
 called up, so the face and hands always arrive together.
 
 At the top of the hour, while the clock is playing (not just cued), it adds
-the sound: music from 59:30 (20 s), the six pips (short ones on :55 to :59, the
+the sound: music from 59:33 (20 s), the six pips (short ones on :55 to :59, the
 long one starting exactly on the hour) and the time announcement after it. It
 runs on the clock's own time, offset included, so the long pip goes out with
 the minute hand on 12. Called up part way through, it joins at the right point.
@@ -329,7 +329,8 @@ and kept in `/srv/lynxdeck/clock`, outside the code, so updates never touch it:
   (`20_GB3OO_Clock.png`, say). Give it a number after your other clips.
 - **Announcements and music:** drop the twelve announcements (names ending 1
   to 12) and the music (a name containing "music") on the panel. The Deck builds
-  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`).
+  its twelve top-of-the-hour sounds from them (`clock/make_junction.py`). Music in
+  5.1 is played in 5.1 by a Deck sending 5.1 (pips and announcement in the centre).
 
 A Deck with none of that uses the generic files in `clock/`: `Generic_Clock.png`
 and the pips alone, with no music or announcement. The face and sound builders
