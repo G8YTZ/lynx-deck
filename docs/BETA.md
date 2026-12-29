@@ -1,5 +1,7 @@
 # Lynx Deck beta: what's new, and how to update
 
+> **29 December 2026:** Everything below is now in `main`, and the two branches are the same. For setting it up, see the [HDMI and Surround Guide](HDMI_and_Surround_Guide.md).
+
 The `beta` branch has the latest features, for testing before they go into `main`. These notes cover the beta of 18 December 2026. Please report anything odd, with the log lines around it.
 
 ## Moving to beta

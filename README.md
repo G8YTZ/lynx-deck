@@ -40,6 +40,7 @@ needs, but 4K is beyond it.
 - [`Lynx_Deck_Installation_Guide.docx`](docs/Lynx_Deck_Installation_Guide.docx): Blank SD card to working deck
 - [`Lynx_Deck_Web_Interface_Guide.docx`](docs/Lynx_Deck_Web_Interface_Guide.docx): Day-to-day operation
 - [Station Clock Guide](docs/Station_Clock_Guide.md): The station clock, your own face and the top-of-the-hour sound
+- [HDMI and Surround Guide](docs/HDMI_and_Surround_Guide.md): Smooth pictures, 5.1 sound and lip-sync, into a Lynx-Tx or an ATEM
 - [Schedule Guide](docs/Schedule_Guide.md): The schedule, the programme guide and moving over from Companion
 - [Monitoring Guide](docs/Monitoring_Guide.md): SNMP for Home Assistant and the like
 - [Beta notes](docs/BETA.md): What's new in the beta branch, and how to move to it
@@ -58,11 +59,12 @@ been set. It is safe to run again after an update.
 Set the output standard once, in `/boot/firmware/cmdline.txt` on the single
 line, then reboot:
 
-    video=HDMI-A-1:1920x1080@50e
+    video=HDMI-A-1:1920x1080@25e
 
 Without it the monitor's own preference wins, which is usually 60 Hz, and the
-status panel will flag the mismatch. Use `@25e` for a 1080p25 plant if your
-equipment takes it; 50 Hz is the safer choice and an ATEM converts on input.
+status panel will flag the mismatch. Use the same rate as `drm_mode` in
+`config/lynx_deck.yaml`; `@50e` (and 50 there) if your equipment will not take
+1080p25.
 
 The installation guide covers the rest: the HDMI output standard, audio
 routing, the media folder and the maintenance permissions.
@@ -230,8 +232,9 @@ prompt: either a deploy key, or `git config --global credential.helper store`
 with the token already saved.
 
 ## Output standard
-The HDMI mode is set once by the kernel at boot, not by the player, so nothing
-can renegotiate it later. Add to `/boot/firmware/cmdline.txt`, on the one line:
+The kernel sets the HDMI mode at boot, and the player then sets `drm_mode` from
+the config, so give both the same rate. See the
+[HDMI and Surround Guide](docs/HDMI_and_Surround_Guide.md). Add to `/boot/firmware/cmdline.txt`, on the one line:
 
     video=HDMI-A-1:1920x1080@25e
 

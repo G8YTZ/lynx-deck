@@ -4,8 +4,8 @@ media_dir: /srv/lynxdeck/media
 # Output - match your ATEM's video standard
 video_format: 1080p25         # what controllers are told
 drm_connector: HDMI-A-1       # HDMI0 = the micro-HDMI port nearest the USB-C power
-# The HDMI mode is set by the kernel at boot, not by the deck. Add to
-# /boot/firmware/cmdline.txt (one line):
+# The kernel sets the HDMI mode at boot, then the player sets drm_mode: give
+# both the same rate. Add to /boot/firmware/cmdline.txt (one line):
 #   video=HDMI-A-1:1920x1080@25e
 drm_mode: 1920x1080@25
 timecode_fps: 25
@@ -62,10 +62,11 @@ volume: 100
 
 # Lip-sync. The Pi's picture path (the DRM overlay plane) runs behind its
 # audio, so the sound is held back to meet it. Measure it with a sync test
-# clip off air; 1.0 was right on both GB3OO and GB3JT. It also puts the
+# clip off air; 0.2 is right on both GB3OO and GB3JT since the player's
+# simpler drawing (29 Dec 2026; it was 1.0 before). It also puts the
 # clock's pips on the hands, which the clock offset cannot do: that moves
 # the face and the sound together.
-audio_delay: 1.0
+audio_delay: 0.2
 load_timeout: 5           # max wait for a clip to load before play is allowed
 
 # Where the git checkout lives, for the web UI's update button.
