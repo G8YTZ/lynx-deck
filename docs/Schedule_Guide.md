@@ -58,7 +58,7 @@ through Lynx-Tx. So:
 | **Clip** | What to cut to: any clip in the Deck's list |
 | **In the guide** | Tick it if this is a programme for the guide (EPG). Leave it unticked for the clock, idents and fillers. |
 | **Guide title** | Shown when *In the guide* is ticked. Left empty, the clip's name is used (`Film_Night.mp4` becomes "Film Night"). |
-| **Guide length** | In minutes. Left empty, an hour, or until the next programme if that comes first. |
+| **Guide length** | Leave it empty and it is automatic: The clip's own length, to the second, less any trim. A still or a looping clip has no end, so it runs an hour, or until the next programme if that comes first. Type minutes when one entry starts a run of several clips, as the Deck counts only the first. |
 | **On** | Untick to keep an entry without it running. |
 
 Press **Save**. **Cancel** leaves without saving; it never deletes anything.
@@ -107,9 +107,16 @@ Entries with **In the guide** ticked are the guide. Each programme runs from its
 time for its guide length, but never into the next one. The *guide, next 24
 hours* panel shows what receivers will show.
 
+Start times go out to the second, so a receiver's now and next changes as the
+clip starts, not at the top of the minute. This needs Lynx-Tx from the end of
+December 2026; an older one still shows the guide, to the minute.
+
+**Use clip lengths for all** (above the schedule, when there are typed lengths
+it could replace) clears them, so every programme takes its clip's own length.
+
 Lynx-Tx takes the guide from the Deck: on its **EPG and time** card, put the
 Deck's address (for example `192.168.40.117:8080`) and press **Refresh**. It
-asks again every 30 minutes, and if the Deck doesn't answer, the last guide
+asks again every 5 minutes, and if the Deck doesn't answer, the last guide
 stays on air. The Deck is the only source: Companion's EPG triggers are no
 longer read.
 

@@ -58,13 +58,14 @@ PAGE = r"""<!doctype html>
       <tr><th>Time</th><td><input id="f-time" class="mono" size="9" placeholder="19:00">
         <span class="muted" id="f-timehint">hh:mm or hh:mm:ss, the time it reaches viewers</span></td></tr>
       <tr><th>Days</th><td class="days" id="f-days"></td></tr>
-      <tr><th>Clip</th><td><select id="f-clip"></select></td></tr>
+      <tr><th>Clip</th><td><select id="f-clip" onchange="lengthHint()"></select></td></tr>
       <tr><th>In the guide</th><td><label><input type="checkbox" id="f-guide" onchange="guideChanged()">
         include this in the programme guide (EPG)</label></td></tr>
       <tr class="g-row"><th>Guide title</th><td><input id="f-title" size="40" maxlength="80"
         placeholder="empty: the clip's name"></td></tr>
-      <tr class="g-row"><th>Guide length</th><td><input id="f-minutes" type="number" min="1" max="1440" style="width:90px">
-        minutes <span class="muted">(empty: an hour, or until the next programme)</span></td></tr>
+      <tr class="g-row"><th>Guide length</th><td><input id="f-minutes" type="number" min="1" max="1440" style="width:90px"
+        placeholder="auto">
+        minutes <span class="muted" id="f-lengthhint"></span></td></tr>
       <tr><th>On</th><td><input type="checkbox" id="f-enabled" checked></td></tr>
     </table>
     <div class="row" style="margin-top:12px">
@@ -75,7 +76,8 @@ PAGE = r"""<!doctype html>
   </div>
 
   <div class="panel">
-    <strong>The schedule</strong>
+    <div class="row" style="justify-content:space-between"><strong>The schedule</strong>
+      <button class="ghost" id="b-lengths" style="display:none" onclick="clipLengths()">Use clip lengths for all</button></div>
     <div class="muted">Times are on-air times: the Deck cuts early by the clock's
       <i>ahead by</i> setting. After a cut, each clip does what its behaviour says.</div>
     <table style="margin-top:8px">
@@ -107,7 +109,7 @@ PAGE = r"""<!doctype html>
 </main>
 <script>
 const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-let entries = [], clips = [], drawnClips = null;
+let entries = [], clips = [], clipInfo = {}, drawnClips = null;
 
 async function api(path, method='GET', body) {
   const opt = { method, headers: {} };
@@ -139,6 +141,32 @@ function repeatChanged() {
   document.getElementById('f-time').placeholder = hourly ? '58:56' : '19:00';
 }
 
+function mmss(s) {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x;
+}
+
+// A clip's own length in whole seconds, or null: a still or a loop has none.
+function clipSeconds(name) {
+  const c = clipInfo[name];
+  if (!c || c.kind !== 'video' || c.behaviour === 'loop' || !(c.durationSeconds > 0)) return null;
+  return Math.max(1, Math.ceil(c.durationSeconds - 0.05));
+}
+
+function lengthHint() {
+  const s = clipSeconds(document.getElementById('f-clip').value);
+  document.getElementById('f-lengthhint').textContent = s
+    ? `(leave empty: automatic, the clip's own ${mmss(s)})`
+    : '(leave empty: automatic from the clip; a still or a loop runs an hour, or until the next programme)';
+}
+
+async function clipLengths() {
+  if (!confirm("Use each clip's own length in the guide, in place of the minutes typed? " +
+               'An entry that starts a run of several clips would then count only its first clip.')) return;
+  try { await api('/schedule/clip-lengths', 'POST'); } catch (e) { alert(e.message); }
+  load();
+}
+
 function guideChanged() {
   const on = document.getElementById('f-guide').checked;
   document.querySelectorAll('.g-row').forEach(r => r.style.display = on ? '' : 'none');
@@ -155,6 +183,7 @@ function drawClips(sel) {
   document.getElementById('f-clip').innerHTML = '<option value="">(choose a clip)</option>' +
     clips.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('') +
     (sel && !clips.includes(sel) ? `<option selected>${esc(sel)}</option>` : '');
+  lengthHint();
 }
 
 function clearForm() {
@@ -213,11 +242,15 @@ async function toggle(id) {
 async function load() {
   const s = await api('/schedule/entries');
   entries = s.entries;
-  clips = (await api('/media/workingset')).workingset.map(c => c.name);
+  const ws = (await api('/media/workingset')).workingset;
+  clips = ws.map(c => c.name); clipInfo = Object.fromEntries(ws.map(c => [c.name, c]));
+  document.getElementById('b-lengths').style.display =
+    entries.some(e => e.guide && e.minutes && e.clipSeconds) ? '' : 'none';
   // The form is drawn before the clip list arrives: fill its list now, and
   // again when the library changes, keeping the choice made. Only then, or
   // an open list would close under the mouse every 15 s (28 Dec 2026).
   if (clips.join('\n') !== drawnClips) drawClips(document.getElementById('f-clip').value);
+  lengthHint();
   document.getElementById('nowline').innerHTML = s.now
     ? `${esc(s.now.title || s.now.clip)} <span class="muted">since ${esc(s.now.at)}</span>`
     : 'nothing scheduled yet';
@@ -227,7 +260,8 @@ async function load() {
       <td>${daysText(e.days)}</td>
       <td>${esc(e.clip) || '<span class="warn">no clip</span>'}
         ${e.clip && !clips.includes(e.clip) ? ' <span class="warn">(not in the library)</span>' : ''}</td>
-      <td>${e.guide ? esc(e.title) + (e.minutes ? ` <span class="muted">(${e.minutes} min)</span>` : '') : '<span class="muted">not in the guide</span>'}</td>
+      <td>${e.guide ? esc(e.title) + (e.minutes ? ` <span class="muted">(${e.minutes} min)</span>`
+        : e.clipSeconds ? ` <span class="muted">(${mmss(e.clipSeconds)}, automatic)</span>` : '') : '<span class="muted">not in the guide</span>'}</td>
       <td style="white-space:nowrap">
         <span class="link" onclick="edit('${e.id}')">change</span> &nbsp;
         <span class="link" onclick="toggle('${e.id}')">${e.enabled ? 'switch off' : 'switch on'}</span> &nbsp;
@@ -236,8 +270,8 @@ async function load() {
   const g = await api('/schedule/guide?hours=24');
   document.getElementById('guide').innerHTML = g.guide.map(p => {
     const t = new Date(p.start);
-    return `<tr><td class="mono">${t.toLocaleDateString('en-GB', {weekday:'short'})} ${t.toTimeString().slice(0,5)}</td>
-      <td>${esc(p.title)}</td><td class="muted">${p.minutes} min</td></tr>`;
+    return `<tr><td class="mono">${t.toLocaleDateString('en-GB', {weekday:'short'})} ${t.toTimeString().slice(0,8)}</td>
+      <td>${esc(p.title)}</td><td class="muted">${mmss(p.seconds)}</td></tr>`;
   }).join('') || '<tr><td class="muted">Nothing in the guide (tick <i>In the guide</i> on an entry).</td></tr>';
 }
 

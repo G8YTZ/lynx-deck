@@ -3,9 +3,10 @@
 The Deck's own version of the Companion time-of-day triggers it replaces.
 An entry is a time, the days it runs and a clip; what happens after the cut
 is the clip's own behaviour (hold, loop, once, auto), as before. Entries
-ticked "in the guide" are programmes in the EPG (their title, and a length if
-not an hour), as Companion's "EPG:" triggers were; the rest (the clock,
-idents) are scheduled but kept out of the guide.
+ticked "in the guide" are programmes in the EPG (their title and length), as
+Companion's "EPG:" triggers were; the rest (the clock, idents) are scheduled
+but kept out of the guide. With no length typed, a programme is as long as its
+clip, to the second (G8YTZ, 29 Dec 2026).
 
 Times are on-air times: the Deck cuts early by the clock's "ahead by"
 setting, so a 19:00 programme reaches viewers at 19:00.
@@ -20,6 +21,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import math
 import re
 import time
 import uuid
@@ -31,7 +33,7 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 EVERY_DAY = list(range(7))
 TICK = 0.2                     # seconds between looks at the clock
 CLOCK_FADE = 1.0               # the clock fades to black this long before a scheduled cut
-DEFAULT_MINUTES = 60           # a guide entry with no length given
+DEFAULT_MINUTES = 60           # no length given, and a clip with no end of its own
 
 
 class ScheduleError(ValueError):
@@ -183,6 +185,39 @@ class Scheduler:
                 return c.id
         return None
 
+    def clip_seconds(self, entry):
+        """How long the entry's clip runs, trims and all, in whole seconds;
+        None if it has no end of its own (a still, a loop) or is not in the
+        library."""
+        cid = self.clip_id(entry["clip"]) if entry["clip"] else None
+        clip = self.engine.library.get(cid) if cid else None
+        if clip is None or clip.kind != "video" or clip.behaviour == "loop" \
+                or not clip.duration or clip.duration <= 0:
+            return None
+        return max(1, math.ceil(clip.duration - 0.05))   # 1500.02 s is 25:00
+
+    def guide_seconds(self, entry):
+        """The entry's length in the guide: the minutes typed, else its
+        clip's own length, else None (an hour, or until the next one)."""
+        if entry["minutes"]:
+            return entry["minutes"] * 60
+        return self.clip_seconds(entry)
+
+    def listing(self):
+        """The entries for the web page, with the clip's own length."""
+        return [dict(e, clipSeconds=self.clip_seconds(e)) for e in self.entries]
+
+    def use_clip_lengths(self):
+        """Clear the typed minutes wherever the clip has a length to use."""
+        changed = 0
+        for e in self.entries:
+            if e["guide"] and e["minutes"] and self.clip_seconds(e):
+                e["minutes"] = None
+                changed += 1
+        if changed:
+            self.save()
+        return changed
+
     # ----- running -------------------------------------------------------
 
     def start(self):
@@ -304,7 +339,7 @@ class Scheduler:
         if clip is None:
             return
         elapsed = (now - at).total_seconds()
-        if e["guide"] and elapsed > 60 * (e["minutes"] or DEFAULT_MINUTES):
+        if e["guide"] and elapsed > (self.guide_seconds(e) or 60 * DEFAULT_MINUTES):
             log.info("Schedule: %s has finished; staying on the default slide", e["title"])
             return
         if clip.kind == "still":
@@ -325,7 +360,11 @@ class Scheduler:
     def programmes(self):
         """The guide's programme slots in the form Lynx-Tx's epg.py builds
         from Companion (title, minutes, hh, mm, days with 0 = Sunday), so
-        Lynx-Tx can read the Deck instead. An hourly entry is 24 slots."""
+        Lynx-Tx can read the Deck instead. An hourly entry is 24 slots.
+
+        "ss" and "seconds" make it exact: a receiver's now and next changes
+        on the clip's first frame, not at the top of its minute. An older
+        Lynx-Tx reads only hh, mm and minutes, as before."""
         out = []
         for e in self.entries:
             if not (e["enabled"] and e["guide"]):
@@ -333,11 +372,14 @@ class Scheduler:
             hourly = e["repeat"] == "hourly"
             secs = parse_time(e["time"], hourly)
             hours = range(24) if hourly else [secs // 3600]
-            mm = (secs // 60) % 60
+            mm, ss = (secs // 60) % 60, secs % 60
+            length = self.guide_seconds(e)
+            minutes = math.ceil(length / 60) if length else None
             for hh in hours:
-                out.append({"title": e["title"], "minutes": e["minutes"], "hh": hh, "mm": mm,
+                out.append({"title": e["title"], "minutes": minutes, "seconds": length,
+                            "hh": hh, "mm": mm, "ss": ss,
                             "days": sorted((d + 1) % 7 for d in e["days"]), "trigger": e["id"]})
-        out.sort(key=lambda p: (p["hh"], p["mm"], p["title"]))
+        out.sort(key=lambda p: (p["hh"], p["mm"], p["ss"], p["title"]))
         return out
 
 
@@ -355,13 +397,14 @@ class Scheduler:
         slots.sort(key=lambda s: s[0])
         out = []
         for i, (t, e) in enumerate(slots):
-            stop = t + dt.timedelta(minutes=e["minutes"] or DEFAULT_MINUTES)
+            stop = t + dt.timedelta(seconds=self.guide_seconds(e) or 60 * DEFAULT_MINUTES)
             if i + 1 < len(slots) and slots[i + 1][0] < stop:
                 stop = slots[i + 1][0]
             if stop <= now or stop <= t:
                 continue
             out.append({"start": t.astimezone().isoformat(timespec="seconds"),
-                        "minutes": int((stop - t).total_seconds() // 60),
+                        "minutes": math.ceil((stop - t).total_seconds() / 60),
+                        "seconds": int((stop - t).total_seconds()),
                         "title": e["title"]})
         return out
 

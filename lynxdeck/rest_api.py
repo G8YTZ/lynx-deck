@@ -415,7 +415,7 @@ def build_app(cfg, engine, deck_server=None, state=None):
             at, e = found
             now = {"id": e["id"], "title": e["title"], "clip": e["clip"],
                    "at": at.strftime("%a %H:%M:%S")}
-        return {"entries": s.entries, "now": now, "last_fired": s.last_fired,
+        return {"entries": s.listing(), "now": now, "last_fired": s.last_fired,
                 "offset": cfg.clock_offset}
 
     @app.put("/schedule/entries")
@@ -425,6 +425,12 @@ def build_app(cfg, engine, deck_server=None, state=None):
             return schedule().put(body)
         except sched.ScheduleError as exc:
             raise HTTPException(400, str(exc))
+
+    @app.post("/schedule/clip-lengths")
+    async def schedule_clip_lengths(x_lynx_token: str = Header(default=None)):
+        """Every guide entry takes its clip's own length."""
+        check(x_lynx_token)
+        return {"changed": schedule().use_clip_lengths()}
 
     @app.delete("/schedule/entries/{entry_id}")
     async def schedule_delete(entry_id: str, x_lynx_token: str = Header(default=None)):
