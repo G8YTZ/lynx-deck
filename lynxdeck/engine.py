@@ -566,7 +566,8 @@ class Engine:
         name, _ = await asyncio.to_thread(txfind.cable_identity)
         if (name or "").upper().startswith("RK-") and now >= self._replug_next:
             self._replug_next = now + 120
-            asked, why = await asyncio.to_thread(txfind.ask_replug, socket.gethostname())
+            asked, why = await asyncio.to_thread(
+                txfind.ask_replug, socket.gethostname(), tx_signal_url(self.cfg.tx_signal))
             log.warning("HDMI: the ROCK's own EDID ('%s') on the cable, not a Lynx-Tx's: %s",
                         name, why if asked else f"cannot ask: {why}")
             return
